@@ -8,6 +8,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import com.google.android.material.navigation.NavigationView;
 import java.util.ArrayList;
@@ -29,7 +30,7 @@ public class DialogsActivity extends AppCompatActivity {
         drawerLayout = findViewById(R.id.drawer_layout);
         NavigationView navView = findViewById(R.id.nav_view);
 
-        findViewById(R.id.btnMenu).setOnClickListener(v -> drawerLayout.openDrawer(android.view.GravityCompat.START));
+        findViewById(R.id.btnMenu).setOnClickListener(v -> drawerLayout.openDrawer(GravityCompat.START));
         findViewById(R.id.btnRefresh).setOnClickListener(v -> load());
         findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
 
