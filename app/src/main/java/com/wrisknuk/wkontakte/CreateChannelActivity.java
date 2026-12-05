@@ -15,6 +15,7 @@ public class CreateChannelActivity extends AppCompatActivity {
     private static final int PICK_IMAGE = 2001;
 
     private String pendingAvatar = null;
+    private ImageView ivAvatar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -26,7 +27,7 @@ public class CreateChannelActivity extends AppCompatActivity {
         EditText etAbout = findViewById(R.id.etChannelAbout);
         TextView tvErr = findViewById(R.id.tvChannelErr);
         Button btnCreate = findViewById(R.id.btnCreateChannel);
-        ImageView ivAvatar = findViewById(R.id.ivChannelAvatar);
+        ivAvatar = findViewById(R.id.ivChannelAvatar);
 
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnPickAvatar).setOnClickListener(v -> {
