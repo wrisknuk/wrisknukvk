@@ -1,73 +1,62 @@
 package com.wrisknuk.wkontakte;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class LoginActivity extends AppCompatActivity {
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_login);
 
-        EditText etUser = findViewById(R.id.etUser);
-        EditText etName = findViewById(R.id.etName);
+        EditText etEmail = findViewById(R.id.etEmail);
         EditText etPass = findViewById(R.id.etPass);
-        Button btnLogin = findViewById(R.id.btnLogin);
-        Button btnReg = findViewById(R.id.btnReg);
-        TextView tvErr = findViewById(R.id.tvErr);
+        EditText etName = findViewById(R.id.etName);
+        EditText etUser = findViewById(R.id.etUsername);
+        TextView tvErr = findViewById(R.id.tvLoginErr);
 
-        SharedPreferences prefs = getSharedPreferences("wk_auth", MODE_PRIVATE);
-        etUser.setText(prefs.getString("user", ""));
-        etPass.setText(prefs.getString("pass", ""));
-
-        btnLogin.setOnClickListener(v -> {
-            String u = etUser.getText().toString();
-            String p = etPass.getText().toString();
-            tvErr.setText("Выполняется вход...");
-            btnLogin.setEnabled(false);
+        findViewById(R.id.btnLogin).setOnClickListener(v -> {
+            final String email = etEmail.getText().toString().trim();
+            final String pass = etPass.getText().toString();
             new Thread(() -> {
                 try {
-                    PikApi.login(u, p);
-                    prefs.edit().putString("user", u).putString("pass", p).apply();
-                    runOnUiThread(() -> {
-                        startActivity(new Intent(this, DialogsActivity.class));
-                        finish();
-                    });
+                    PikApi.login(email, pass);
+                    runOnUiThread(go);
                 } catch (Exception e) {
-                    runOnUiThread(() -> {
-                        tvErr.setText("Ошибка: " + e.getMessage());
-                        btnLogin.setEnabled(true);
-                    });
+                    runOnUiThread(() -> tvErr.setText(e.getMessage()));
                 }
             }).start();
         });
 
-        btnReg.setOnClickListener(v -> {
-            String u = etUser.getText().toString();
-            String n = etName.getText().toString();
-            String p = etPass.getText().toString();
-            tvErr.setText("Создание аккаунта...");
-            btnReg.setEnabled(false);
+        findViewById(R.id.btnRegister).setOnClickListener(v -> {
+            final String email = etEmail.getText().toString().trim();
+            final String pass = etPass.getText().toString();
+            final String name = etName.getText().toString().trim();
+            final String un = etUser.getText().toString().trim().replaceFirst("^@", "").toLowerCase();
+            if (name.isEmpty()) { tvErr.setText("Введите имя"); return; }
+            if (!un.matches("[a-zA-Z][a-zA-Z0-9_]{2,31}")) {
+                tvErr.setText("Юзернейм: 3–32 символа, латиница, цифры и _, с буквы");
+                return;
+            }
             new Thread(() -> {
                 try {
-                    PikApi.register(u, n, p);
-                    prefs.edit().putString("user", u).putString("pass", p).apply();
-                    runOnUiThread(() -> {
-                        startActivity(new Intent(this, DialogsActivity.class));
-                        finish();
-                    });
+                    PikApi.register(email, pass, name, un);
+                    runOnUiThread(go);
                 } catch (Exception e) {
-                    runOnUiThread(() -> {
-                        tvErr.setText("Ошибка: " + e.getMessage());
-                        btnReg.setEnabled(true);
-                    });
+                    runOnUiThread(() -> tvErr.setText(e.getMessage()));
                 }
             }).start();
         });
     }
+
+    private final Runnable go = () -> {
+        Toast.makeText(this, "Добро пожаловать!", Toast.LENGTH_SHORT).show();
+        startActivity(new Intent(this, DialogsActivity.class));
+        finish();
+    };
 }

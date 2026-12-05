@@ -11,7 +11,7 @@
         android:layout_height="wrap_content">
 
         <Button
-            android:id="@+id/btnBack"
+            android:id="@+id/btnChatBack"
             android:text="Назад"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
@@ -20,6 +20,7 @@
             android:id="@+id/tvChatTitle"
             android:textSize="18sp"
             android:textStyle="bold"
+            android:gravity="center"
             android:layout_width="0dp"
             android:layout_weight="1"
             android:layout_height="wrap_content"/>
@@ -32,7 +33,9 @@
     </LinearLayout>
 
     <ListView
-        android:id="@+id/lvMessages"
+        android:id="@+id/lvChat"
+        android:stackFromBottom="true"
+        android:transcriptMode="alwaysScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"/>
@@ -44,7 +47,7 @@
         android:layout_height="wrap_content">
 
         <EditText
-            android:id="@+id/etMessage"
+            android:id="@+id/etMsg"
             android:hint="Сообщение"
             android:layout_width="0dp"
             android:layout_weight="1"

@@ -1,308 +1,336 @@
 package com.wrisknuk.wkontakte;
 
-import android.os.Build;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.Socket;
-import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
-import okhttp3.ConnectionSpec;
+import java.util.concurrent.TimeUnit;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import okhttp3.TlsVersion;
 
 public class PikApi {
     public static final String API_KEY = "AIzaSyAj3vEkxJEAGLlwMSiNDf255vTVHHQ9boE";
     public static final String PROJECT_ID = "massage-6bf45";
-    public static final String EMAIL_DOMAIN = "@users.pik.app";
-    private static final String AUTH_BASE = "https://identitytoolkit.googleapis.com/v1";
-    private static final String FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/"
-            + PROJECT_ID + "/databases/(default)/documents";
-    private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    public static final String FIRESTORE_BASE =
+            "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
+    public static final String IDENTITY_BASE =
+            "https://identitytoolkit.googleapis.com/v1/accounts:";
 
     public static String idToken = "";
+    public static String refreshToken = "";
     public static String myUid = "";
     public static String myUsername = "";
     public static String myName = "";
+    public static String myStatus = "";
+    public static String myAvatar = "";
 
     private static OkHttpClient client;
 
     public static OkHttpClient getClient() {
-        if (client != null) return client;
-        OkHttpClient.Builder builder = new OkHttpClient.Builder();
-        if (Build.VERSION.SDK_INT >= 16 && Build.VERSION.SDK_INT < 22) {
-            try {
-                TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                tmf.init((KeyStore) null);
-                TrustManager[] trustManagers = tmf.getTrustManagers();
-                X509TrustManager trustManager = (X509TrustManager) trustManagers[0];
-
-                SSLContext sc = SSLContext.getInstance("TLSv1.2");
-                sc.init(null, new TrustManager[]{trustManager}, null);
-                builder.sslSocketFactory(new Tls12SocketFactory(sc.getSocketFactory()), trustManager);
-
-                ConnectionSpec cs = new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
-                        .tlsVersions(TlsVersion.TLS_1_2)
-                        .build();
-                builder.connectionSpecs(Collections.singletonList(cs));
-            } catch (Exception ignored) {
-            }
+        if (client == null) {
+            client = new OkHttpClient.Builder()
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .writeTimeout(40, TimeUnit.SECONDS)
+                    .build();
         }
-        client = builder.build();
         return client;
     }
 
-    private static String authError(JSONObject json, String fallback) {
-        try {
-            String msg = json.getJSONObject("error").optString("message", fallback);
-            if ("EMAIL_NOT_FOUND".equals(msg)) return "Аккаунт не найден";
-            if ("INVALID_PASSWORD".equals(msg)) return "Неверный пароль";
-            if ("EMAIL_EXISTS".equals(msg)) return "Этот юзернейм уже занят";
-            if ("WEAK_PASSWORD".equals(msg)) return "Пароль слишком короткий (минимум 6 символов)";
-            if ("TOO_MANY_ATTEMPTS_TRY_LATER".equals(msg)) return "Слишком много попыток, попробуйте позже";
-            return msg;
-        } catch (Exception e) {
-            return fallback;
-        }
+    public static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    // ---------- Auth ----------
+
+    public static void login(String email, String password) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("email", email)
+                .put("password", password)
+                .put("returnSecureToken", true);
+        JSONObject out = postIdentity("signInWithPassword", body);
+        applyAuth(out);
+        loadMe();
     }
 
-    public static void login(String rawUsername, String password) throws Exception {
-        String username = rawUsername.trim().replaceFirst("^@", "").toLowerCase(Locale.US);
-        if (username.isEmpty() || password.length() < 6) {
-            throw new Exception("Введите корректный юзернейм и пароль от 6 символов");
-        }
-        String email = username + EMAIL_DOMAIN;
-        JSONObject unameDoc = getDocumentFields("usernames/" + username);
-        if (unameDoc != null && unameDoc.has("email")) {
-            String customEmail = unameDoc.getJSONObject("email").optString("stringValue", "");
-            if (!customEmail.isEmpty()) email = customEmail;
-        }
-
-        JSONObject body = new JSONObject();
-        body.put("email", email);
-        body.put("password", password);
-        body.put("returnSecureToken", true);
-
-        Request req = new Request.Builder()
-                .url(AUTH_BASE + "/accounts:signInWithPassword?key=" + API_KEY)
-                .post(RequestBody.create(JSON, body.toString()))
-                .build();
-
-        try (Response resp = getClient().newCall(req).execute()) {
-            String respStr = resp.body() != null ? resp.body().string() : "";
-            JSONObject json = new JSONObject(respStr);
-            if (!resp.isSuccessful()) {
-                throw new Exception(authError(json, "Ошибка входа"));
-            }
-            idToken = json.getString("idToken");
-            myUid = json.getString("localId");
-            myUsername = username;
-
-            JSONObject userFields = getDocumentFields("users/" + myUid);
-            if (userFields != null && userFields.has("name")) {
-                myName = userFields.getJSONObject("name").optString("stringValue", username);
-            } else {
-                myName = username;
-            }
-        }
-    }
-
-    public static void register(String rawUsername, String rawName, String password) throws Exception {
-        String username = rawUsername.trim().replaceFirst("^@", "").toLowerCase(Locale.US);
-        String name = rawName.trim().isEmpty() ? username : rawName.trim();
-        if (!username.matches("^[a-z][a-z0-9_]{2,31}$")) {
-            throw new Exception("Юзернейм: 3-32 символа, латиница, цифры и _, с буквы");
-        }
-        if (password.length() < 6) {
-            throw new Exception("Пароль — минимум 6 символов");
-        }
-
-        JSONObject existing = getDocumentFields("usernames/" + username);
-        if (existing != null) {
-            throw new Exception("Этот юзернейм уже занят");
-        }
-
-        JSONObject body = new JSONObject();
-        body.put("email", username + EMAIL_DOMAIN);
-        body.put("password", password);
-        body.put("returnSecureToken", true);
-
-        Request req = new Request.Builder()
-                .url(AUTH_BASE + "/accounts:signUp?key=" + API_KEY)
-                .post(RequestBody.create(JSON, body.toString()))
-                .build();
-
-        try (Response resp = getClient().newCall(req).execute()) {
-            String respStr = resp.body() != null ? resp.body().string() : "";
-            JSONObject json = new JSONObject(respStr);
-            if (!resp.isSuccessful()) {
-                throw new Exception(authError(json, "Ошибка регистрации"));
-            }
-            idToken = json.getString("idToken");
-            myUid = json.getString("localId");
-            myUsername = username;
-            myName = name;
-        }
+    public static void register(String email, String password, String name, String username) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("email", email)
+                .put("password", password)
+                .put("returnSecureToken", true);
+        JSONObject out = postIdentity("signUp", body);
+        applyAuth(out);
 
         JSONObject userFields = new JSONObject();
         userFields.put("username", strVal(username));
         userFields.put("name", strVal(name));
-        userFields.put("avatar", strVal(""));
-        userFields.put("createdAt", tsVal(isoNow()));
-        patchDocument("users/" + myUid, userFields);
+        userFields.put("avatar", nullVal());
+        userFields.put("status", strVal(""));
+        userFields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+        Request req = new Request.Builder()
+                .url(FIRESTORE_BASE + "/users/" + myUid)
+                .addHeader("Authorization", "Bearer " + idToken)
+                .patch(RequestBody.create(JSON, new JSONObject().put("fields", userFields).toString()))
+                .build();
+        try (Response r = getClient().newCall(req).execute()) {
+            if (!r.isSuccessful()) throw new Exception("Не удалось создать профиль: " + r.code());
+        }
 
-        JSONObject unameFields = new JSONObject();
-        unameFields.put("uid", strVal(myUid));
-        unameFields.put("email", strVal(username + EMAIL_DOMAIN));
-        unameFields.put("type", strVal("user"));
-        patchDocument("usernames/" + username, unameFields);
+        JSONObject unFields = new JSONObject();
+        unFields.put("uid", strVal(myUid));
+        unFields.put("type", strVal("user"));
+        req = new Request.Builder()
+                .url(FIRESTORE_BASE + "/usernames/" + username)
+                .addHeader("Authorization", "Bearer " + idToken)
+                .patch(RequestBody.create(JSON, new JSONObject().put("fields", unFields).toString()))
+                .build();
+        try (Response r = getClient().newCall(req).execute()) {
+            if (!r.isSuccessful()) throw new Exception("Юзернейм уже занят или недоступен (" + r.code() + ")");
+        }
+
+        myUsername = username;
+        myName = name;
     }
 
-    public static String startDirectChatByUsername(String rawTarget) throws Exception {
-        String target = rawTarget.trim().replaceFirst("^@", "").toLowerCase(Locale.US);
-        if (target.isEmpty() || target.equals(myUsername)) {
-            throw new Exception("Укажите корректный юзернейм собеседника");
+    private static JSONObject postIdentity(String op, JSONObject body) throws Exception {
+        Request req = new Request.Builder()
+                .url(IDENTITY_BASE + op + "?key=" + API_KEY)
+                .post(RequestBody.create(JSON, body.toString()))
+                .build();
+        try (Response r = getClient().newCall(req).execute()) {
+            String s = r.body() == null ? "" : r.body().string();
+            if (!r.isSuccessful()) {
+                String msg = "Ошибка авторизации (" + r.code() + ")";
+                try { msg = new JSONObject(s).getJSONObject("error").getString("message"); } catch (Exception ignored) {}
+                throw new Exception(msg);
+            }
+            return new JSONObject(s);
         }
-        JSONObject unameDoc = getDocumentFields("usernames/" + target);
-        if (unameDoc == null || !unameDoc.has("uid")) {
-            throw new Exception("Пользователь @" + target + " не найден");
-        }
-        String otherUid = unameDoc.getJSONObject("uid").getString("stringValue");
-
-        String[] pair = new String[]{myUid, otherUid};
-        Arrays.sort(pair);
-        String chatId = pair[0] + "_" + pair[1];
-
-        JSONObject existing = getDocumentFields("chats/" + chatId);
-        if (existing == null) {
-            JSONArray membersArr = new JSONArray();
-            membersArr.put(strVal(pair[0]));
-            membersArr.put(strVal(pair[1]));
-            JSONObject chatFields = new JSONObject();
-            chatFields.put("type", strVal("direct"));
-            chatFields.put("members", new JSONObject().put("arrayValue", new JSONObject().put("values", membersArr)));
-            chatFields.put("updatedAt", tsVal(isoNow()));
-            patchDocument("chats/" + chatId, chatFields);
-        }
-        return chatId;
     }
 
-    private static JSONObject getDocumentFields(String docPath) {
+    private static void applyAuth(JSONObject out) {
+        idToken = out.optString("idToken", "");
+        refreshToken = out.optString("refreshToken", "");
+        myUid = out.optString("localId", "");
+    }
+
+    public static boolean refreshIdToken() {
         try {
-            Request.Builder rb = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).get();
-            if (!idToken.isEmpty()) rb.addHeader("Authorization", "Bearer " + idToken);
-            try (Response resp = getClient().newCall(rb.build()).execute()) {
-                if (!resp.isSuccessful() || resp.body() == null) return null;
-                JSONObject obj = new JSONObject(resp.body().string());
-                return obj.optJSONObject("fields");
+            Request req = new Request.Builder()
+                    .url("https://securetoken.googleapis.com/v1/token?key=" + API_KEY)
+                    .post(RequestBody.create(MediaType.parse("application/json"),
+                            new JSONObject().put("grant_type", "refresh_token")
+                                    .put("refresh_token", refreshToken).toString()))
+                    .build();
+            try (Response r = getClient().newCall(req).execute()) {
+                if (!r.isSuccessful()) return false;
+                JSONObject o = new JSONObject(r.body().string());
+                idToken = o.optString("id_token", idToken);
+                refreshToken = o.optString("refresh_token", refreshToken);
+                return true;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------- Профиль ----------
+
+    public static void loadMe() throws Exception {
+        JSONObject f = getDocumentFields("users/" + myUid);
+        if (f == null) throw new Exception("Профиль не найден");
+        myUsername = fieldStr(f, "username");
+        myName = fieldStr(f, "name");
+        myStatus = fieldStr(f, "status");
+        myAvatar = fieldStr(f, "avatar");
+    }
+
+    public static String fieldStr(JSONObject f, String key) {
+        return f.has(key) ? f.getJSONObject(key).optString("stringValue", "") : "";
+    }
+
+    public static JSONObject getDocumentFields(String path) {
+        try {
+            Request req = new Request.Builder()
+                    .url(FIRESTORE_BASE + "/" + path)
+                    .addHeader("Authorization", "Bearer " + idToken)
+                    .get()
+                    .build();
+            try (Response r = getClient().newCall(req).execute()) {
+                if (!r.isSuccessful() || r.body() == null) return null;
+                return new JSONObject(r.body().string()).optJSONObject("fields");
             }
         } catch (Exception e) {
             return null;
         }
     }
 
-    private static void patchDocument(String docPath, JSONObject fields) throws Exception {
-        JSONObject doc = new JSONObject().put("fields", fields);
-        Request req = new Request.Builder()
-                .url(FIRESTORE_BASE + "/" + docPath)
-                .addHeader("Authorization", "Bearer " + idToken)
-                .patch(RequestBody.create(JSON, doc.toString()))
-                .build();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful()) {
-                throw new Exception("Ошибка записи в базу: " + resp.code());
-            }
+    // ---------- Диалоги ----------
+
+    public static class ChatItem {
+        public final String id, type, title, lastText;
+        public ChatItem(String id, String type, String title, String lastText) {
+            this.id = id; this.type = type; this.title = title; this.lastText = lastText;
         }
     }
 
     public static List<ChatItem> loadChats() throws Exception {
-        JSONObject query = new JSONObject();
+        ensureToken();
+
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
         from.put(new JSONObject().put("collectionId", "chats"));
         structured.put("from", from);
-        JSONObject fieldFilter = new JSONObject();
-        fieldFilter.put("field", new JSONObject().put("fieldPath", "members"));
-        fieldFilter.put("op", "ARRAY_CONTAINS");
-        fieldFilter.put("value", strVal(myUid));
-        structured.put("where", new JSONObject().put("fieldFilter", fieldFilter));
-        query.put("structuredQuery", structured);
+        JSONArray orderBy = new JSONArray();
+        orderBy.put(new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "updatedAt"))
+                .put("direction", "DESCENDING"));
+        structured.put("orderBy", orderBy);
+        JSONObject ff = new JSONObject();
+        ff.put("field", new JSONObject().put("fieldPath", "members"));
+        ff.put("op", "ARRAY_CONTAINS");
+        ff.put("value", strVal(myUid));
+        structured.put("where", new JSONObject().put("fieldFilter", ff));
+        structured.put("limit", 50);
 
         Request req = new Request.Builder()
                 .url(FIRESTORE_BASE + ":runQuery")
                 .addHeader("Authorization", "Bearer " + idToken)
-                .post(RequestBody.create(JSON, query.toString()))
+                .post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", structured).toString()))
                 .build();
 
         List<ChatItem> result = new ArrayList<>();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful() || resp.body() == null) return result;
-            JSONArray arr = new JSONArray(resp.body().string());
+        try (Response r = getClient().newCall(req).execute()) {
+            if (!r.isSuccessful() || r.body() == null) return result;
+            JSONArray arr = new JSONArray(r.body().string());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject doc = row.getJSONObject("document");
-                String fullName = doc.getString("name");
-                String chatId = fullName.substring(fullName.lastIndexOf('/') + 1);
-                JSONObject fields = doc.optJSONObject("fields");
+                JSONObject fields = row.getJSONObject("document").optJSONObject("fields");
                 if (fields == null) continue;
-
+                String id = row.getJSONObject("document").optString("name", "");
+                id = id.substring(id.lastIndexOf('/') + 1);
                 String type = fields.has("type") ? fields.getJSONObject("type").optString("stringValue", "direct") : "direct";
-                String title = fields.has("name") ? fields.getJSONObject("name").optString("stringValue", "") : "";
-                String lastText = "Нет сообщений";
-                if (fields.has("lastMessage")) {
-                    JSONObject lm = fields.getJSONObject("lastMessage").optJSONObject("mapValue");
-                    if (lm != null && lm.has("fields")) {
-                        JSONObject lmf = lm.getJSONObject("fields");
-                        if (lmf.has("text")) {
-                            lastText = lmf.getJSONObject("text").optString("stringValue", "");
-                        }
-                    }
-                }
-
-                if ("direct".equals(type) && fields.has("members")) {
-                    JSONArray members = fields.getJSONObject("members").getJSONObject("arrayValue").optJSONArray("values");
-                    if (members != null) {
-                        for (int m = 0; m < members.length(); m++) {
-                            String uid = members.getJSONObject(m).optString("stringValue", "");
-                            if (!uid.equals(myUid)) {
-                                JSONObject uFields = getDocumentFields("users/" + uid);
-                                if (uFields != null && uFields.has("name")) {
-                                    title = uFields.getJSONObject("name").optString("stringValue", uid);
-                                }
-                                break;
+                String title, lastText = "";
+                if (type.equals("channel")) {
+                    title = fields.has("name") ? fields.getJSONObject("name").optString("stringValue", "Канал") : "Канал";
+                } else {
+                    String other = "";
+                    if (fields.has("members")) {
+                        JSONArray vals = fields.getJSONObject("members").getJSONObject("arrayValue").optJSONArray("values");
+                        if (vals != null) {
+                            for (int j = 0; j < vals.length(); j++) {
+                                String v = vals.getJSONObject(j).optString("stringValue", "");
+                                if (!v.equals(myUid) && !v.isEmpty()) other = v;
                             }
                         }
                     }
+                    if (other.isEmpty()) other = myUid;
+                    JSONObject uf = getDocumentFields("users/" + other);
+                    String name = uf == null ? "" : fieldStr(uf, "name");
+                    String un = uf == null ? "" : fieldStr(uf, "username");
+                    title = !name.isEmpty() ? name : ("@" + un);
                 }
-
-                if (title.isEmpty()) title = "Диалог";
-                result.add(new ChatItem(chatId, title, lastText, type));
+                if (fields.has("lastMessage") && fields.getJSONObject("lastMessage").has("stringValue")) {
+                    lastText = fields.getJSONObject("lastMessage").optString("stringValue", "");
+                }
+                result.add(new ChatItem(id, type, title, lastText));
             }
         }
         return result;
     }
 
-    public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        JSONObject query = new JSONObject();
+    public static String startDirectChatByUsername(String handleRaw) throws Exception {
+        ensureToken();
+        String handle = handleRaw.trim().replaceFirst("^@", "").toLowerCase();
+        if (handle.isEmpty()) throw new Exception("Введите юзернейм");
+
+        JSONObject s = getDocumentFields("usernames/" + handle);
+        if (s == null) throw new Exception("Пользователь не найден");
+        String type = s.has("type") ? s.getJSONObject("type").optString("stringValue", "") : "";
+        if (!type.equals("user")) throw new Exception("Это юзернейм канала, а не пользователя");
+        String uid = s.has("uid") ? s.getJSONObject("uid").optString("stringValue", "") : "";
+        if (uid.isEmpty()) throw new Exception("Пользователь не найден");
+        if (uid.equals(myUid)) throw new Exception("Это ваш собственный профиль");
+
+        List<String> pair = new ArrayList<>();
+        pair.add(myUid); pair.add(uid);
+        Collections.sort(pair);
+        String chatId = pair.get(0) + "_" + pair.get(1);
+
+        JSONObject existing = getDocumentFields("chats/" + chatId);
+        if (existing == null) {
+            JSONObject fields = new JSONObject();
+            fields.put("type", strVal("direct"));
+            JSONArray members = new JSONArray();
+            members.put(strVal(myUid)).put(strVal(uid));
+            fields.put("members", new JSONObject().put("arrayValue", new JSONObject().put("values", members)));
+            fields.put("lastMessage", nullVal());
+            fields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+            fields.put("updatedAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+            Request req = new Request.Builder()
+                    .url(FIRESTORE_BASE + "/chats/" + chatId)
+                    .addHeader("Authorization", "Bearer " + idToken)
+                    .patch(RequestBody.create(JSON, new JSONObject().put("fields", fields).toString()))
+                    .build();
+            try (Response r = getClient().newCall(req).execute()) {
+                if (!r.isSuccessful()) throw new Exception("Не удалось создать диалог: " + r.code());
+            }
+        }
+        return chatId;
+    }
+
+    // ---------- Сообщения ----------
+
+    public static void sendMessage(String chatId, String text) throws Exception {
+        ensureToken();
+        if (text == null || text.trim().isEmpty()) return;
+
+        JSONObject fields = new JSONObject();
+        fields.put("sender", strVal(myUid));
+        fields.put("text", strVal(text.trim()));
+        fields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+        Request req = new Request.Builder()
+                .url(FIRESTORE_BASE + "/chats/" + chatId + "/messages")
+                .addHeader("Authorization", "Bearer " + idToken)
+                .post(RequestBody.create(JSON, new JSONObject().put("fields", fields).toString()))
+                .build();
+        try (Response r = getClient().newCall(req).execute()) {
+            if (!r.isSuccessful()) throw new Exception("Не удалось отправить: " + r.code());
+        }
+
+        JSONObject upd = new JSONObject();
+        upd.put("fields", new JSONObject()
+                .put("lastMessage", strVal(text.trim()))
+                .put("updatedAt", new JSONObject().put("serverValue", "REQUEST_TIME")));
+        req = new Request.Builder()
+                .url(FIRESTORE_BASE + "/chats/" + chatId
+                        + "?updateMask.fieldPaths=lastMessage&updateMask.fieldPaths=updatedAt")
+                .addHeader("Authorization", "Bearer " + idToken)
+                .patch(RequestBody.create(JSON, upd.toString()))
+                .build();
+        try (Response r = getClient().newCall(req).execute()) {
+            // обновление шапки диалога — не критично, если не прошло
+        }
+    }
+
+    public static class Msg {
+        public final String sender, text, createdAt;
+        public Msg(String sender, String text, String createdAt) {
+            this.sender = sender; this.text = text; this.createdAt = createdAt;
+        }
+    }
+
+    // Берём ПОСЛЕДНИЕ 60 сообщений (DESCENDING), потом разворачиваем:
+    // в итоге в списке старые сверху, новые внизу — конец переписки виден сразу
+    public static List<Msg> loadMessages(String chatId) throws Exception {
+        ensureToken();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
         from.put(new JSONObject().put("collectionId", "messages"));
@@ -310,138 +338,68 @@ public class PikApi {
         JSONArray orderBy = new JSONArray();
         orderBy.put(new JSONObject()
                 .put("field", new JSONObject().put("fieldPath", "createdAt"))
-                .put("direction", "ASCENDING"));
+                .put("direction", "DESCENDING"));
         structured.put("orderBy", orderBy);
-        structured.put("limit", 100);
-        query.put("structuredQuery", structured);
+        structured.put("limit", 60);
 
         Request req = new Request.Builder()
-                .url(FIRESTORE_BASE + "/chats/" + chatId + ":runQuery")
+                .url(FIRESTORE_BASE + ":runQuery")
                 .addHeader("Authorization", "Bearer " + idToken)
-                .post(RequestBody.create(JSON, query.toString()))
+                .post(RequestBody.create(JSON,
+                        new JSONObject()
+                                .put("parent", FIRESTORE_BASE + "/chats/" + chatId)
+                                .put("structuredQuery", structured).toString()))
                 .build();
 
-        List<MsgItem> list = new ArrayList<>();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful() || resp.body() == null) return list;
-            JSONArray arr = new JSONArray(resp.body().string());
+        List<Msg> result = new ArrayList<>();
+        try (Response r = getClient().newCall(req).execute()) {
+            if (!r.isSuccessful() || r.body() == null) return result;
+            JSONArray arr = new JSONArray(r.body().string());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject fields = row.getJSONObject("document").optJSONObject("fields");
-                if (fields == null) continue;
-                String senderId = fields.has("senderId") ? fields.getJSONObject("senderId").optString("stringValue", "") : "";
-                String text = fields.has("text") ? fields.getJSONObject("text").optString("stringValue", "") : "";
-                list.add(new MsgItem(senderId, text, senderId.equals(myUid)));
+                JSONObject f = row.getJSONObject("document").optJSONObject("fields");
+                if (f == null) continue;
+                String sender = f.has("sender") ? f.getJSONObject("sender").optString("stringValue", "") : "";
+                String text = f.has("text") ? f.getJSONObject("text").optString("stringValue", "") : "";
+                String t = f.has("createdAt") ? f.getJSONObject("createdAt").optString("timestampValue", "") : "";
+                result.add(new Msg(sender, text, t));
             }
         }
-        return list;
+        Collections.reverse(result);
+        return result;
     }
 
-    public static void sendMessage(String chatId, String text) throws Exception {
-        String now = isoNow();
-        JSONObject fields = new JSONObject();
-        fields.put("senderId", strVal(myUid));
-        fields.put("text", strVal(text));
-        fields.put("createdAt", tsVal(now));
-        JSONObject doc = new JSONObject().put("fields", fields);
-
-        Request req = new Request.Builder()
-                .url(FIRESTORE_BASE + "/chats/" + chatId + "/messages")
-                .addHeader("Authorization", "Bearer " + idToken)
-                .post(RequestBody.create(JSON, doc.toString()))
-                .build();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful()) throw new Exception("Не удалось отправить сообщение");
-        }
-
-        JSONObject lmFields = new JSONObject();
-        lmFields.put("senderId", strVal(myUid));
-        lmFields.put("text", strVal(text));
-        JSONObject lmMap = new JSONObject().put("mapValue", new JSONObject().put("fields", lmFields));
-        JSONObject chatFields = new JSONObject();
-        chatFields.put("lastMessage", lmMap);
-        chatFields.put("updatedAt", tsVal(now));
-        JSONObject chatDoc = new JSONObject().put("fields", chatFields);
-
-        Request upd = new Request.Builder()
-                .url(FIRESTORE_BASE + "/chats/" + chatId + "?updateMask.fieldPaths=lastMessage&updateMask.fieldPaths=updatedAt")
-                .addHeader("Authorization", "Bearer " + idToken)
-                .patch(RequestBody.create(JSON, chatDoc.toString()))
-                .build();
-        getClient().newCall(upd).execute().close();
+    public static void ensureToken() {
+        if (idToken.isEmpty() && !refreshToken.isEmpty()) refreshIdToken();
     }
 
-    private static JSONObject strVal(String s) throws Exception {
-        return new JSONObject().put("stringValue", s);
+    // ---------- Утилиты ----------
+
+    public static JSONObject strVal(String s) {
+        return new JSONObject().put("stringValue", s == null ? "" : s);
     }
 
-    private static JSONObject tsVal(String iso) throws Exception {
-        return new JSONObject().put("timestampValue", iso);
+    public static JSONObject nullVal() {
+        return new JSONObject().put("nullValue", JSONObject.NULL);
     }
 
-    private static String isoNow() {
+    public static String isoNow() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
         sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
         return sdf.format(new Date());
     }
 
-    public static class ChatItem {
-        public final String id, title, lastText, type;
-        public ChatItem(String id, String title, String lastText, String type) {
-            this.id = id; this.title = title; this.lastText = lastText; this.type = type;
-        }
-    }
-
-    public static class MsgItem {
-        public final String senderId, text;
-        public final boolean mine;
-        public MsgItem(String senderId, String text, boolean mine) {
-            this.senderId = senderId; this.text = text; this.mine = mine;
-        }
-    }
-
-    private static class Tls12SocketFactory extends SSLSocketFactory {
-        private static final String[] TLS_V12_ONLY = {"TLSv1.2"};
-        final SSLSocketFactory delegate;
-
-        Tls12SocketFactory(SSLSocketFactory base) {
-            this.delegate = base;
-        }
-
-        @Override public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
-        @Override public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
-
-        @Override
-        public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-            return patch(delegate.createSocket(s, host, port, autoClose));
-        }
-
-        @Override
-        public Socket createSocket(String host, int port) throws IOException {
-            return patch(delegate.createSocket(host, port));
-        }
-
-        @Override
-        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
-            return patch(delegate.createSocket(host, port, localHost, localPort));
-        }
-
-        @Override
-        public Socket createSocket(InetAddress host, int port) throws IOException {
-            return patch(delegate.createSocket(host, port));
-        }
-
-        @Override
-        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
-            return patch(delegate.createSocket(address, port, localAddress, localPort));
-        }
-
-        private Socket patch(Socket s) {
-            if (s instanceof SSLSocket) {
-                ((SSLSocket) s).setEnabledProtocols(TLS_V12_ONLY);
-            }
-            return s;
+    public static String formatTime(String iso) {
+        if (iso == null || iso.isEmpty()) return "только что";
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = in.parse(iso.substring(0, 19));
+            SimpleDateFormat out = new SimpleDateFormat("d MMMM yyyy, HH:mm", new Locale("ru"));
+            return out.format(d);
+        } catch (Exception e) {
+            return "";
         }
     }
 }

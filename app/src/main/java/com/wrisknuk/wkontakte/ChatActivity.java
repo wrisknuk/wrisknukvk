@@ -1,7 +1,6 @@
 package com.wrisknuk.wkontakte;
 
 import android.os.Bundle;
-import android.os.Handler;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -12,17 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ChatActivity extends AppCompatActivity {
-    private String chatId;
-    private ListView lvMessages;
-    private EditText etMessage;
-    private final Handler handler = new Handler();
-    private final Runnable poller = new Runnable() {
-        @Override
-        public void run() {
-            refreshMessages();
-            handler.postDelayed(this, 4000);
-        }
-    };
+    private ListView lvChat;
+    private EditText etMsg;
+    private String chatId = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -31,52 +22,48 @@ public class ChatActivity extends AppCompatActivity {
 
         chatId = getIntent().getStringExtra("chatId");
         String title = getIntent().getStringExtra("chatTitle");
-        ((TextView) findViewById(R.id.tvChatTitle)).setText(title);
+        lvChat = findViewById(R.id.lvChat);
+        etMsg = findViewById(R.id.etMsg);
 
-        lvMessages = findViewById(R.id.lvMessages);
-        etMessage = findViewById(R.id.etMessage);
+        ((TextView) findViewById(R.id.tvChatTitle)).setText(title == null ? "Чат" : title);
 
-        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnReloadChat).setOnClickListener(v -> refreshMessages());
-        findViewById(R.id.btnSend).setOnClickListener(v -> send());
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        handler.post(poller);
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        handler.removeCallbacks(poller);
-    }
-
-    private void refreshMessages() {
-        new Thread(() -> {
-            try {
-                List<PikApi.MsgItem> list = PikApi.loadMessages(chatId);
-                List<String> rows = new ArrayList<>();
-                for (PikApi.MsgItem m : list) {
-                    rows.add((m.mine ? "Вы: " : "Собеседник: ") + m.text);
+        findViewById(R.id.btnChatBack).setOnClickListener(v -> finish());
+        findViewById(R.id.btnReloadChat).setOnClickListener(v -> load());
+        findViewById(R.id.btnSend).setOnClickListener(v -> {
+            final String text = etMsg.getText().toString();
+            new Thread(() -> {
+                try {
+                    PikApi.sendMessage(chatId, text);
+                    runOnUiThread(() -> {
+                        etMsg.setText("");
+                        load();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
                 }
-                runOnUiThread(() -> lvMessages.setAdapter(
-                        new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows)
-                ));
-            } catch (Exception ignored) {
-            }
-        }).start();
+            }).start();
+        });
+
+        load();
     }
 
-    private void send() {
-        String text = etMessage.getText().toString().trim();
-        if (text.isEmpty()) return;
-        etMessage.setText("");
+    private void load() {
         new Thread(() -> {
             try {
-                PikApi.sendMessage(chatId, text);
-                refreshMessages();
+                final List<PikApi.Msg> msgs = PikApi.loadMessages(chatId);
+                List<String> rows = new ArrayList<>();
+                for (PikApi.Msg m : msgs) {
+                    String who = m.sender.equals(PikApi.myUid) ? "Вы" : m.sender;
+                    rows.add(who + ":\n" + m.text);
+                }
+                if (rows.isEmpty()) rows.add("Сообщений пока нет");
+                final List<String> finalRows = rows;
+                runOnUiThread(() -> {
+                    lvChat.setAdapter(
+                            new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, finalRows));
+                    // прокрутка к последнему (свежему) сообщению
+                    lvChat.post(() -> lvChat.setSelection(lvChat.getCount() - 1));
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
