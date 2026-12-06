@@ -217,7 +217,7 @@ public class PikApi {
     // ===================== СООБЩЕНИЯ =====================
 
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&limitToLast=200");
+        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=200");
         JSONObject obj = asObject(s);
         List<MsgItem> out = new ArrayList<>();
         Iterator<String> it = obj.keys();
@@ -298,7 +298,7 @@ public class PikApi {
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
-        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&limitToLast=50");
+        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=50");
         JSONObject obj = asObject(s);
         List<PostItem> out = new ArrayList<>();
         Iterator<String> it = obj.keys();
