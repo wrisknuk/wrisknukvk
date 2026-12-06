@@ -19,7 +19,7 @@
 
         <EditText
             android:id="@+id/etEmail"
-            android:hint="Юзернейм (без @)"
+            android:hint="Юзернейм или email"
             android:inputType="text"
             android:layout_marginTop="32dp"
             android:layout_width="match_parent"
