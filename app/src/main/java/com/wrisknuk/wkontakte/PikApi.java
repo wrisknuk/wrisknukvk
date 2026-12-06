@@ -87,6 +87,8 @@ public class PikApi {
         public String adminName = "";
         public long createdAt = 0;
         public boolean mine = false;
+        public boolean subscribed = false;
+        public int subscribers = 0;
     }
 
     public static class UserInfoItem {
@@ -104,6 +106,7 @@ public class PikApi {
             .build();
 
     private static final Map<String, String> userNames = new HashMap<>();
+    private static final Map<String, String> channelNames = new HashMap<>();
 
     // ===================== ВХОД / РЕГИСТРАЦИЯ =====================
 
@@ -154,6 +157,7 @@ public class PikApi {
     public static void logout() {
         idToken = ""; myUid = ""; myName = ""; myUsername = ""; myStatus = ""; myAvatar = "";
         userNames.clear();
+        channelNames.clear();
     }
 
     // ===================== ЧАТЫ =====================
@@ -203,6 +207,19 @@ public class PikApi {
             return n;
         } catch (Exception e) {
             return "…";
+        }
+    }
+
+    private static String cachedChannelName(String channelId) {
+        if (channelNames.containsKey(channelId)) return channelNames.get(channelId);
+        try {
+            JSONObject f = jsonGet("/channels/" + channelId);
+            String n = f.optString("name", "");
+            if (n.isEmpty()) return "";
+            channelNames.put(channelId, n);
+            return n;
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -362,9 +379,11 @@ public class PikApi {
         if (!p.channelId.isEmpty()) {
             p.isChannel = true;
             p.targetChatId = p.channelId;
+            if (p.channelName.isEmpty()) p.channelName = cachedChannelName(p.channelId);
             if (!p.channelName.isEmpty()) {
                 p.authorTitle = p.channelName;
                 p.authorName = p.channelName;
+                p.author = p.channelName;
             }
         }
         return p;
@@ -394,12 +413,29 @@ public class PikApi {
         c.adminName = c.adminId.isEmpty() ? "" : cachedName(c.adminId);
         c.createdAt = f.optLong("createdAt");
         c.mine = c.adminId.equals(myUid);
+        JSONObject subs = f.optJSONObject("subscribers");
+        if (subs != null) {
+            c.subscribers = subs.length();
+            c.subscribed = subs.has(myUid);
+        }
+        channelNames.put(channelId, c.name);
         return c;
     }
 
+    public static void subscribeChannel(String channelId) throws Exception {
+        writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, true));
+    }
+
+    public static void unsubscribeChannel(String channelId) throws Exception {
+        writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, JSONObject.NULL));
+    }
+
     public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
+        // проверка: писать в канал может только владелец
+        JSONObject ch = jsonGet("/channels/" + channelId);
+        if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Писать в канал может только владелец");
         long now = System.currentTimeMillis();
-        String author = (channelName == null || channelName.isEmpty()) ? myName : channelName;
+        String author = (channelName == null || channelName.isEmpty()) ? ch.optString("name", "") : channelName;
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid)
                 .put("authorName", author)
@@ -428,6 +464,12 @@ public class PikApi {
             c.adminName = cachedName(c.adminId);
             c.createdAt = f.optLong("createdAt");
             c.mine = c.adminId.equals(myUid);
+            JSONObject subs = f.optJSONObject("subscribers");
+            if (subs != null) {
+                c.subscribers = subs.length();
+                c.subscribed = subs.has(myUid);
+            }
+            channelNames.put(id, c.name);
             out.add(c);
         }
         Collections.sort(out, (a, b) -> Long.compare(a.createdAt, b.createdAt));
@@ -435,6 +477,9 @@ public class PikApi {
     }
 
     public static List<PostItem> loadChannelPosts(String channelId) throws Exception {
+        JSONObject chObj = jsonGet("/channels/" + channelId);
+        String chName = chObj.optString("name", "");
+        if (!chName.isEmpty()) channelNames.put(channelId, chName);
         JSONObject obj = jsonGet("/channelPosts/" + channelId);
         List<String> ids = new ArrayList<>();
         Iterator<String> it = obj.keys();
@@ -446,7 +491,8 @@ public class PikApi {
             PostItem p = new PostItem();
             p.id = id;
             p.authorId = f.optString("authorId", "");
-            String name = f.optString("channelName", "");
+            String name = chName;
+            if (name.isEmpty()) name = f.optString("channelName", "");
             if (name.isEmpty()) name = f.optString("authorName", "");
             p.authorName = name;
             p.author = name;
