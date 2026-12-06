@@ -14,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.drawerlayout.widget.DrawerLayout;
 import java.util.ArrayList;
@@ -25,11 +26,15 @@ public class MainActivity extends AppCompatActivity {
     private DrawerLayout drawer;
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState;
     private ImageView ivDrawerAvatar, ivProfileAvatar;
-    private View viewProfile, viewMessages, viewRecs, viewAbout;
+    private View viewProfile, viewMessages, viewRecs, viewChannels, viewAbout;
     private List<PikApi.ChatItem> chats = new ArrayList<>();
-    private ListView lvDialogs, lvWall, lvRecs;
+    private List<PikApi.ChannelItem> channels = new ArrayList<>();
+    private ListView lvDialogs, lvWall, lvRecs, lvChannels;
     private EditText etSearchUser, etStatus, etWallPost;
     private String pendingWallImage = null;
+    private String currentChannelId = null;
+    private String currentChannelName = null;
+    private boolean inChannelView = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,10 +50,12 @@ public class MainActivity extends AppCompatActivity {
         viewProfile = findViewById(R.id.viewProfile);
         viewMessages = findViewById(R.id.viewMessages);
         viewRecs = findViewById(R.id.viewRecs);
+        viewChannels = findViewById(R.id.viewChannels);
         viewAbout = findViewById(R.id.viewAbout);
         lvDialogs = findViewById(R.id.lvDialogs);
         lvWall = findViewById(R.id.lvWall);
         lvRecs = findViewById(R.id.lvRecs);
+        lvChannels = findViewById(R.id.lvChannels);
         etSearchUser = findViewById(R.id.etSearchUser);
         etStatus = findViewById(R.id.etStatus);
         etWallPost = findViewById(R.id.etWallPost);
@@ -60,6 +67,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navMessages).setOnClickListener(v -> { drawer.closeDrawers(); showSection("messages"); });
         findViewById(R.id.navProfile).setOnClickListener(v -> { drawer.closeDrawers(); showSection("profile"); });
         findViewById(R.id.navRecs).setOnClickListener(v -> { drawer.closeDrawers(); showSection("recs"); });
+        findViewById(R.id.navChannels).setOnClickListener(v -> { drawer.closeDrawers(); showSection("channels"); });
         findViewById(R.id.navAbout).setOnClickListener(v -> { drawer.closeDrawers(); showSection("about"); });
         findViewById(R.id.navLogout).setOnClickListener(v -> {
             getSharedPreferences("wk_auth", MODE_PRIVATE).edit().clear().apply();
@@ -70,6 +78,10 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnRefreshChats).setOnClickListener(v -> loadChats());
         findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
         findViewById(R.id.btnRefreshRecs).setOnClickListener(v -> loadRecs());
+        findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
+        findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
+        findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
+        findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
 
         findViewById(R.id.btnSaveStatus).setOnClickListener(v -> {
             String st = etStatus.getText().toString().trim();
@@ -102,6 +114,19 @@ public class MainActivity extends AppCompatActivity {
             startActivity(i);
         });
 
+        lvChannels.setOnItemClickListener((parent, view, position, id) -> {
+            PikApi.ChannelItem c = channels.get(position);
+            currentChannelId = c.id;
+            currentChannelName = c.name;
+            inChannelView = true;
+            tvTopTitle.setText(c.name);
+            findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
+            findViewById(R.id.btnChannelBack).setVisibility(View.VISIBLE);
+            findViewById(R.id.btnChannelPost).setVisibility(c.mine ? View.VISIBLE : View.GONE);
+            ((TextView) findViewById(R.id.tvChannelsCaption)).setText(c.name);
+            loadChannelPosts();
+        });
+
         updateHeaderInfo();
         showSection("messages");
     }
@@ -120,11 +145,107 @@ public class MainActivity extends AppCompatActivity {
         viewProfile.setVisibility("profile".equals(sec) ? View.VISIBLE : View.GONE);
         viewMessages.setVisibility("messages".equals(sec) ? View.VISIBLE : View.GONE);
         viewRecs.setVisibility("recs".equals(sec) ? View.VISIBLE : View.GONE);
+        viewChannels.setVisibility("channels".equals(sec) ? View.VISIBLE : View.GONE);
         viewAbout.setVisibility("about".equals(sec) ? View.VISIBLE : View.GONE);
         if ("profile".equals(sec)) { tvTopTitle.setText("Моя страница"); loadWall(); }
         else if ("messages".equals(sec)) { tvTopTitle.setText("Сообщения"); loadChats(); }
-        else if ("recs".equals(sec)) { tvTopTitle.setText("Рекомендации"); loadRecs(); }
+        else if ("recs".equals(sec)) { tvTopTitle.setText("Новости"); loadRecs(); }
+        else if ("channels".equals(sec)) { tvTopTitle.setText("Каналы"); showChannelList(); }
         else if ("about".equals(sec)) { tvTopTitle.setText("О нас"); }
+    }
+
+    private void showChannelList() {
+        inChannelView = false;
+        currentChannelId = null;
+        tvTopTitle.setText("Каналы");
+        findViewById(R.id.btnCreateChannel).setVisibility(View.VISIBLE);
+        findViewById(R.id.btnChannelBack).setVisibility(View.GONE);
+        findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        ((TextView) findViewById(R.id.tvChannelsCaption)).setText("Каналы сети");
+        loadChannels();
+    }
+
+    private void loadChannels() {
+        new Thread(() -> {
+            try {
+                channels = PikApi.loadChannels();
+                runOnUiThread(() -> {
+                    List<String> rows = new ArrayList<>();
+                    for (PikApi.ChannelItem c : channels) {
+                        String sub = c.about.isEmpty() ? (c.mine ? "Ваш канал" : "Канал") : c.about;
+                        rows.add(c.name + "\n" + sub);
+                    }
+                    lvChannels.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
+                });
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        }).start();
+    }
+
+    private void loadChannelPosts() {
+        if (currentChannelId == null) return;
+        final String ch = currentChannelId;
+        new Thread(() -> {
+            try {
+                List<PikApi.PostItem> posts = PikApi.loadChannelPosts(ch);
+                runOnUiThread(() -> { if (ch.equals(currentChannelId)) lvChannels.setAdapter(new PostAdapter(posts)); });
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка канала: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        }).start();
+    }
+
+    private void showCreateChannelDialog() {
+        final EditText etName = new EditText(this);
+        etName.setHint("Название канала");
+        final EditText etAbout = new EditText(this);
+        etAbout.setHint("Описание (необязательно)");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+        box.addView(etName);
+        box.addView(etAbout);
+        new AlertDialog.Builder(this)
+                .setTitle("Создать канал")
+                .setView(box)
+                .setPositiveButton("Создать", (d, w) -> {
+                    final String name = etName.getText().toString().trim();
+                    if (name.isEmpty()) { Toast.makeText(this, "Введите название", Toast.LENGTH_SHORT).show(); return; }
+                    final String about = etAbout.getText().toString().trim();
+                    new Thread(() -> {
+                        try {
+                            PikApi.createChannel(name, about);
+                            runOnUiThread(() -> { Toast.makeText(this, "Канал создан", Toast.LENGTH_SHORT).show(); loadChannels(); });
+                        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void showChannelPostDialog() {
+        if (currentChannelId == null) return;
+        final String ch = currentChannelId;
+        final EditText etText = new EditText(this);
+        etText.setHint("Текст поста");
+        etText.setMinLines(3);
+        etText.setGravity(Gravity.TOP);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+        box.addView(etText);
+        new AlertDialog.Builder(this)
+                .setTitle("Запись в «" + currentChannelName + "»")
+                .setView(box)
+                .setPositiveButton("Опубликовать", (d, w) -> {
+                    final String text = etText.getText().toString().trim();
+                    if (text.isEmpty()) return;
+                    new Thread(() -> {
+                        try {
+                            PikApi.publishChannelPost(ch, text, null);
+                            runOnUiThread(() -> { Toast.makeText(this, "Опубликовано", Toast.LENGTH_SHORT).show(); loadChannelPosts(); });
+                        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void pickImage(int code) {
