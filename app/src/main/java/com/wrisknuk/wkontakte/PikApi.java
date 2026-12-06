@@ -123,14 +123,18 @@ public class PikApi {
         }
     }
 
-    public static void refreshMyProfile() throws Exception {
-        JSONObject f = getDocumentFields("users/" + myUid);
-        if (f != null) {
-            myName = f.has("name") ? f.getJSONObject("name").optString("stringValue", myUsername) : myUsername;
-            myStatus = f.has("status") ? f.getJSONObject("status").optString("stringValue", "") : "";
-            myAvatar = f.has("avatar") ? f.getJSONObject("avatar").optString("stringValue", "") : "";
-            nameCache.put(myUid, myName);
-        } else myName = myUsername;
+    public static void refreshMyProfile() {
+        try {
+            JSONObject f = getDocumentFields("users/" + myUid);
+            if (f != null) {
+                myName = f.has("name") ? f.getJSONObject("name").optString("stringValue", myUsername) : myUsername;
+                myStatus = f.has("status") ? f.getJSONObject("status").optString("stringValue", "") : "";
+                myAvatar = f.has("avatar") ? f.getJSONObject("avatar").optString("stringValue", "") : "";
+                nameCache.put(myUid, myName);
+            } else myName = myUsername;
+        } catch (Exception e) {
+            myName = myUsername;
+        }
     }
 
     public static void updateStatus(String status) throws Exception {
@@ -148,7 +152,7 @@ public class PikApi {
         String name = rawName.trim().isEmpty() ? username : rawName.trim();
         if (!username.matches("^[a-z][a-z0-9_]{2,31}$")) throw new Exception("Юзернейм: 3-32 символа, латиница, цифры и _, с буквы");
         if (password.length() < 6) throw new Exception("Пароль — минимум 6 символов");
-        if (getDocumentFields("usernames/" + username) != null) throw new Exception("Этот юзернейm уже занят");
+        if (getDocumentFields("usernames/" + username) != null) throw new Exception("Этот юзернейм уже занят");
         JSONObject body = new JSONObject().put("email", username + EMAIL_DOMAIN).put("password", password).put("returnSecureToken", true);
         Request req = new Request.Builder().url(AUTH_BASE + "/accounts:signUp?key=" + API_KEY).post(RequestBody.create(JSON, body.toString())).build();
         try (Response resp = getClient().newCall(req).execute()) {
@@ -161,12 +165,16 @@ public class PikApi {
         patchDocument("usernames/" + username, new JSONObject().put("uid", strVal(myUid)).put("type", strVal("user")));
     }
 
-    public static String getUserName(String uid) throws Exception {
+    public static String getUserName(String uid) {
         if (nameCache.containsKey(uid)) return nameCache.get(uid);
-        JSONObject f = getDocumentFields("users/" + uid);
-        if (f != null && f.has("name")) {
-            String n = f.getJSONObject("name").optString("stringValue", uid);
-            nameCache.put(uid, n); return n;
+        try {
+            JSONObject f = getDocumentFields("users/" + uid);
+            if (f != null && f.has("name")) {
+                String n = f.getJSONObject("name").optString("stringValue", uid);
+                nameCache.put(uid, n); return n;
+            }
+        } catch (Exception e) {
+            return uid;
         }
         return uid;
     }
@@ -235,7 +243,7 @@ public class PikApi {
     }
 
     public static String startDirectChatByUsername(String rawTarget) throws Exception {
-        String target = rawUsername(rawTarget);
+        String target = rawTarget.trim().replaceFirst("^@", "").toLowerCase(Locale.US);
         if (target.isEmpty() || target.equals(myUsername)) throw new Exception("Укажите юзернейм собеседника");
         JSONObject unameDoc = getDocumentFields("usernames/" + target);
         if (unameDoc == null || !unameDoc.has("uid")) throw new Exception("Пользователь @" + target + " не найден");
@@ -250,14 +258,9 @@ public class PikApi {
         return chatId;
     }
 
-    private static String rawUsername(String raw) {
-        return raw.trim().replaceFirst("^@", "").toLowerCase(Locale.US);
-    }
-
     private static JSONObject getDocumentFields(String docPath) {
         try {
             Request.Builder rb = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).get();
-            if (!idToken.isEmpty()) rb.addHeader("Authorization", "login");
             if (!idToken.isEmpty()) rb.addHeader("Authorization", "Bearer " + idToken);
             try (Response resp = getClient().newCall(rb.build()).execute()) {
                 if (!resp.isSuccessful() || resp.body() == null) return null;
@@ -267,7 +270,7 @@ public class PikApi {
     }
 
     private static void patchDocument(String docPath, JSONObject fields) throws Exception {
-        Request req = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).addHeader("Authorization", "Bearer " + idToken).patch(RequestBody.create(JSON, new JSONObject().put("lines", fields).toString())).build();
+        Request req = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).addHeader("Authorization", "Bearer " + idToken).patch(RequestBody.create(JSON, new JSONObject().put("fields", fields).toString())).build();
         try (Response resp = getClient().newCall(req).execute()) { if (!resp.isSuccessful()) throw new Exception("Ошибка записи: " + resp.code()); }
     }
 
@@ -279,7 +282,7 @@ public class PikApi {
     public static List loadChats() throws Exception {
         JSONObject ff = new JSONObject().put("field", new JSONObject().put("fieldPath", "members")).put("op", "ARRAY_CONTAINS").put("value", strVal(myUid));
         JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "chats"))).put("where", new JSONObject().put("fieldFilter", ff));
-        Request req = new Request.Builder().url(FIRESTORE Data_BASE + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+        Request req = new Request.Builder().url(FIRESTORE_BASE + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
         List result = new ArrayList<>();
         try (Response resp = getClient().newCall(req).execute()) {
             if (!resp.isSuccessful() || resp.body() == null) return result;
@@ -323,11 +326,72 @@ public class PikApi {
     public static List loadMessages(String chatId) throws Exception {
         JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "messages")))
                 .put("orderBy", new JSONArray().put(new JSONObject().put("field", new JSONObject().put("fieldPath", "createdAt")).put("direction", "ASCENDING"))).put("limit", 100);
-        Request req = new Request.Builder().url(FIRESTORE Data_BASE + "/chats/" + chatId + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+        Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + chatId + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
         List list = new ArrayList<>();
-        try (Response req = ...; Response resp = getClient().newCall(req).execute()) {
-            ...
+        try (Response resp = getClient().newCall(req).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) return list;
+            JSONArray arr = new JSONArray(resp.body().string());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject row = arr.getJSONObject(i);
+                if (!row.has("document")) continue;
+                JSONObject f = row.getJSONObject("document").optJSONObject("fields");
+                if (f == null) continue;
+                String sid = f.has("senderId") ? f.getJSONObject("senderId").optString("stringValue", "") : "";
+                list.add(new MsgItem(sid, f.has("text") ? f.getJSONObject("text").optString("stringValue", "") : "", f.has("image") ? f.getJSONObject("image").optString("stringValue", "") : "", sid.equals(myUid)));
+            }
         }
         return list;
+    }
+
+    public static void sendMessage(String chatId, String text, String imageBase64) throws Exception {
+        String now = isoNow();
+        JSONObject f = new JSONObject().put("senderId", strVal(myUid)).put("text", strVal(text)).put("createdAt", tsVal(now));
+        f.put("image", (imageBase64 != null && !imageBase64.isEmpty()) ? strVal(imageBase64) : new JSONObject().put("nullValue", JSONObject.NULL));
+        Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + chatId + "/messages").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("fields", f).toString())).build();
+        try (Response resp = getClient().newCall(req).execute()) { if (!resp.isSuccessful()) throw new Exception("Не удалось отправить: " + resp.code()); }
+        JSONObject lmMap = new JSONObject().put("mapValue", new JSONObject().put("fields", new JSONObject().put("senderId", strVal(myUid)).put("text", strVal(text.isEmpty() ? "[Фотография]" : text))));
+        JSONObject cf = new JSONObject().put("lastMessage", lmMap).put("updatedAt", tsVal(now));
+        Request upd = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + chatId + "?updateMask.fieldPaths=lastMessage&updateMask.fieldPaths=updatedAt").addHeader("Authorization", "Bearer " + idToken).patch(RequestBody.create(JSON, new JSONObject().put("fields", cf).toString())).build();
+        getClient().newCall(upd).execute().close();
+    }
+
+    private static JSONObject strVal(String s) throws Exception { return new JSONObject().put("stringValue", s); }
+    private static JSONObject tsVal(String iso) throws Exception { return new JSONObject().put("timestampValue", iso); }
+    private static JSONObject arrVal(String[] items) throws Exception {
+        JSONArray arr = new JSONArray();
+        for (String s : items) arr.put(strVal(s));
+        return new JSONObject().put("arrayValue", new JSONObject().put("values", arr));
+    }
+    private static String isoNow() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date());
+    }
+
+    public static class ChatItem {
+        public final String id, title, lastText, type;
+        public ChatItem(String id, String title, String lastText, String type) { this.id = id; this.title = title; this.lastText = lastText; this.type = type; }
+    }
+    public static class MsgItem {
+        public final String senderId, text, image; public final boolean mine;
+        public MsgItem(String senderId, String text, String image, boolean mine) { this.senderId = senderId; this.text = text; this.image = image; this.mine = mine; }
+    }
+    public static class PostItem {
+        public final String authorTitle, text, image, targetChatId; public final boolean isChannel;
+        public PostItem(String authorTitle, String text, String image, String targetChatId, boolean isChannel) { this.authorTitle = authorTitle; this.text = text; this.image = image; this.targetChatId = targetChatId; this.isChannel = isChannel; }
+    }
+
+    private static class Tls12SocketFactory extends SSLSocketFactory {
+        private static final String[] TLS_V12_ONLY = {"TLSv1.2"};
+        final SSLSocketFactory delegate;
+        Tls12SocketFactory(SSLSocketFactory base) { this.delegate = base; }
+        @Override public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
+        @Override public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+        @Override public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException { return patch(delegate.createSocket(s, host, port, autoClose)); }
+        @Override public Socket createSocket(String host, int port) throws IOException { return patch(delegate.createSocket(host, port)); }
+        @Override public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException { return patch(delegate.createSocket(host, port, localHost, localPort)); }
+        @Override public Socket createSocket(InetAddress host, int port) throws IOException { return patch(delegate.createSocket(host, port)); }
+        @Override public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException { return patch(delegate.createSocket(address, port, localAddress, localPort)); }
+        private Socket patch(Socket s) { if (s instanceof SSLSocket) ((SSLSocket) s).setEnabledProtocols(TLS_V12_ONLY); return s; }
     }
 }
