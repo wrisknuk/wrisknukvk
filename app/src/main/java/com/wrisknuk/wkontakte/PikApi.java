@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.URLEncoder;
 import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -33,6 +35,7 @@ import javax.net.ssl.X509TrustManager;
 import okhttp3.ConnectionSpec;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -53,6 +56,11 @@ public class PikApi {
     public static OkHttpClient getClient() {
         if (client != null) return client;
         OkHttpClient.Builder builder = new OkHttpClient.Builder();
+        builder.connectTimeout(30, TimeUnit.SECONDS);
+        builder.readTimeout(60, TimeUnit.SECONDS);
+        builder.writeTimeout(60, TimeUnit.SECONDS);
+        builder.protocols(Collections.singletonList(Protocol.HTTP_1_1));
+        builder.retryOnConnectionFailure(true);
         if (Build.VERSION.SDK_INT >= 16 && Build.VERSION.SDK_INT < 22) {
             try {
                 TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
@@ -195,26 +203,20 @@ public class PikApi {
     }
 
     public static List loadRecommendations() throws Exception {
-        JSONObject ff = new JSONObject().put("field", new JSONObject().put("fieldPath", "type")).put("op", "EQUAL").put("value", strVal("channel"));
-        JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "chats"))).put("where", new JSONObject().put("fieldFilter", ff)).put("limit", 25);
-        Request req = new Request.Builder().url(FIRESTORE_BASE + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+        JSONArray docs = listCollection("chats?pageSize=100");
         List allPosts = new ArrayList<>();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful() || resp.body() == null) return allPosts;
-            JSONArray arr = new JSONArray(resp.body().string());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.getJSONObject(i);
-                if (!row.has("document")) continue;
-                JSONObject doc = row.getJSONObject("document");
-                String fullName = doc.getString("name");
-                String channelId = fullName.substring(fullName.lastIndexOf('/') + 1);
-                JSONObject f = doc.optJSONObject("fields");
-                if (f == null) continue;
-                String cName = f.has("name") ? f.getJSONObject("name").optString("stringValue", "Канал") : "Канал";
-                for (Object o : loadChannelLastPosts(channelId)) {
-                    MsgItem m = (MsgItem) o;
-                    if (!m.text.isEmpty() || !m.image.isEmpty()) allPosts.add(new PostItem(cName, m.text, m.image, channelId, true));
-                }
+        for (int i = 0; i < docs.length(); i++) {
+            JSONObject doc = docs.getJSONObject(i);
+            JSONObject f = doc.optJSONObject("fields");
+            if (f == null) continue;
+            String type = f.has("type") ? f.getJSONObject("type").optString("stringValue", "") : "";
+            if (!"channel".equals(type)) continue;
+            String fullName = doc.getString("name");
+            String channelId = fullName.substring(fullName.lastIndexOf('/') + 1);
+            String cName = f.has("name") ? f.getJSONObject("name").optString("stringValue", "Канал") : "Канал";
+            for (Object o : loadChannelLastPosts(channelId)) {
+                MsgItem m = (MsgItem) o;
+                if (!m.text.isEmpty() || !m.image.isEmpty()) allPosts.add(new PostItem(cName, m.text, m.image, channelId, true));
             }
         }
         Collections.shuffle(allPosts);
@@ -224,18 +226,18 @@ public class PikApi {
     private static List loadChannelLastPosts(String channelId) {
         List list = new ArrayList<>();
         try {
-            JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "messages")))
-                    .put("orderBy", new JSONArray().put(new JSONObject().put("field", new JSONObject().put("fieldPath", "createdAt")).put("direction", "DESCENDING"))).put("limit", 5);
-            Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + channelId + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+            String order = URLEncoder.encode("createdAt desc", "UTF-8").replace("+", "%20");
+            Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + channelId + "/messages?pageSize=5&orderBy=" + order).get().build();
             try (Response resp = getClient().newCall(req).execute()) {
                 if (!resp.isSuccessful() || resp.body() == null) return list;
-                JSONArray arr = new JSONArray(resp.body().string());
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject row = arr.getJSONObject(i);
-                    if (!row.has("document")) continue;
-                    JSONObject f = row.getJSONObject("document").optJSONObject("fields");
+                JSONArray docs = new JSONObject(resp.body().string()).optJSONArray("documents");
+                if (docs == null) return list;
+                for (int i = 0; i < docs.length(); i++) {
+                    JSONObject f = docs.getJSONObject(i).optJSONObject("fields");
                     if (f == null) continue;
-                    list.add(new MsgItem(f.has("senderId") ? f.getJSONObject("senderId").optString("stringValue", "") : "", f.has("text") ? f.getJSONObject("text").optString("stringValue", "") : "", f.has("image") ? f.getJSONObject("image").optString("stringValue", "") : "", false));
+                    list.add(new MsgItem(f.has("senderId") ? f.getJSONObject("senderId").optString("stringValue", "") : "",
+                            f.has("text") ? f.getJSONObject("text").optString("stringValue", "") : "",
+                            f.has("image") ? f.getJSONObject("image").optString("stringValue", "") : "", false));
                 }
             }
             return list;
@@ -269,6 +271,16 @@ public class PikApi {
         } catch (Exception e) { return null; }
     }
 
+    private static JSONArray listCollection(String pathWithQuery) throws Exception {
+        Request.Builder rb = new Request.Builder().url(FIRESTORE_BASE + "/" + pathWithQuery).get();
+        if (!idToken.isEmpty()) rb.addHeader("Authorization", "Bearer " + idToken);
+        try (Response resp = getClient().newCall(rb.build()).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) return new JSONArray();
+            JSONObject json = new JSONObject(resp.body().string());
+            return json.has("documents") ? json.getJSONArray("documents") : new JSONArray();
+        }
+    }
+
     private static void patchDocument(String docPath, JSONObject fields) throws Exception {
         Request req = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).addHeader("Authorization", "Bearer " + idToken).patch(RequestBody.create(JSON, new JSONObject().put("fields", fields).toString())).build();
         try (Response resp = getClient().newCall(req).execute()) { if (!resp.isSuccessful()) throw new Exception("Ошибка записи: " + resp.code()); }
@@ -280,61 +292,54 @@ public class PikApi {
     }
 
     public static List loadChats() throws Exception {
-        JSONObject ff = new JSONObject().put("field", new JSONObject().put("fieldPath", "members")).put("op", "ARRAY_CONTAINS").put("value", strVal(myUid));
-        JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "chats"))).put("where", new JSONObject().put("fieldFilter", ff));
-        Request req = new Request.Builder().url(FIRESTORE_BASE + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+        JSONArray docs = listCollection("chats?pageSize=100");
         List result = new ArrayList<>();
-        try (Response resp = getClient().newCall(req).execute()) {
-            if (!resp.isSuccessful() || resp.body() == null) return result;
-            JSONArray arr = new JSONArray(resp.body().string());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.getJSONObject(i);
-                if (!row.has("document")) continue;
-                JSONObject doc = row.getJSONObject("document");
-                String fullName = doc.getString("name");
-                String chatId = fullName.substring(fullName.lastIndexOf('/') + 1);
-                JSONObject f = doc.optJSONObject("fields");
-                if (f == null) continue;
-                String type = f.has("type") ? f.getJSONObject("type").optString("stringValue", "direct") : "direct";
-                if (!"direct".equals(type)) continue;
-                String title = "";
-                String lastText = "Нет сообщений";
-                if (f.has("lastMessage")) {
-                    JSONObject lm = f.getJSONObject("lastMessage").optJSONObject("mapValue");
-                    if (lm != null && lm.has("fields")) {
-                        JSONObject lmf = lm.getJSONObject("fields");
-                        if (lmf.has("text")) lastText = lmf.getJSONObject("text").optString("stringValue", "");
-                        if (lastText.isEmpty() && lmf.has("image")) lastText = "[Фотография]";
+        for (int i = 0; i < docs.length(); i++) {
+            JSONObject doc = docs.getJSONObject(i);
+            String fullName = doc.getString("name");
+            String chatId = fullName.substring(fullName.lastIndexOf('/') + 1);
+            JSONObject f = doc.optJSONObject("fields");
+            if (f == null) continue;
+            String type = f.has("type") ? f.getJSONObject("type").optString("stringValue", "direct") : "direct";
+            if (!"direct".equals(type)) continue;
+            boolean mine = false;
+            String title = "";
+            if (f.has("members")) {
+                JSONArray members = f.getJSONObject("members").getJSONObject("arrayValue").optJSONArray("values");
+                if (members != null) {
+                    for (int m = 0; m < members.length(); m++) {
+                        String uid = members.getJSONObject(m).optString("stringValue", "");
+                        if (uid.equals(myUid)) mine = true;
+                        else if (title.isEmpty()) title = getUserName(uid);
                     }
                 }
-                if (f.has("members")) {
-                    JSONArray members = f.getJSONObject("members").getJSONObject("arrayValue").optJSONArray("values");
-                    if (members != null) {
-                        for (int m = 0; m < members.length(); m++) {
-                            String uid = members.getJSONObject(m).optString("stringValue", "");
-                            if (!uid.equals(myUid)) { title = getUserName(uid); break; }
-                        }
-                    }
-                }
-                if (title.isEmpty()) title = "Диалог";
-                result.add(new ChatItem(chatId, title, lastText, type));
             }
+            if (!mine) continue;
+            String lastText = "Нет сообщений";
+            if (f.has("lastMessage")) {
+                JSONObject lm = f.getJSONObject("lastMessage").optJSONObject("mapValue");
+                if (lm != null && lm.has("fields")) {
+                    JSONObject lmf = lm.getJSONObject("fields");
+                    if (lmf.has("text")) lastText = lmf.getJSONObject("text").optString("stringValue", "");
+                    if (lastText.isEmpty() && lmf.has("image")) lastText = "[Фотография]";
+                }
+            }
+            if (title.isEmpty()) title = "Диалог";
+            result.add(new ChatItem(chatId, title, lastText, type));
         }
         return result;
     }
 
     public static List loadMessages(String chatId) throws Exception {
-        JSONObject st = new JSONObject().put("from", new JSONArray().put(new JSONObject().put("collectionId", "messages")))
-                .put("orderBy", new JSONArray().put(new JSONObject().put("field", new JSONObject().put("fieldPath", "createdAt")).put("direction", "ASCENDING"))).put("limit", 100);
-        Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + chatId + ":runQuery").addHeader("Authorization", "Bearer " + idToken).post(RequestBody.create(JSON, new JSONObject().put("structuredQuery", st).toString())).build();
+        String order = URLEncoder.encode("createdAt", "UTF-8");
+        Request req = new Request.Builder().url(FIRESTORE_BASE + "/chats/" + chatId + "/messages?pageSize=100&orderBy=" + order).get().build();
         List list = new ArrayList<>();
         try (Response resp = getClient().newCall(req).execute()) {
             if (!resp.isSuccessful() || resp.body() == null) return list;
-            JSONArray arr = new JSONArray(resp.body().string());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.getJSONObject(i);
-                if (!row.has("document")) continue;
-                JSONObject f = row.getJSONObject("document").optJSONObject("fields");
+            JSONArray docs = new JSONObject(resp.body().string()).optJSONArray("documents");
+            if (docs == null) return list;
+            for (int i = 0; i < docs.length(); i++) {
+                JSONObject f = docs.getJSONObject(i).optJSONObject("fields");
                 if (f == null) continue;
                 String sid = f.has("senderId") ? f.getJSONObject("senderId").optString("stringValue", "") : "";
                 list.add(new MsgItem(sid, f.has("text") ? f.getJSONObject("text").optString("stringValue", "") : "", f.has("image") ? f.getJSONObject("image").optString("stringValue", "") : "", sid.equals(myUid)));
