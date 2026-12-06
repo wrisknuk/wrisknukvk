@@ -1,29 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
-    android:padding="16dp"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <Button
-        android:id="@+id/btnAboutBack"
-        android:text="Назад"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"/>
+    <LinearLayout
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:text="WkoNtakte"
-        android:textSize="28sp"
-        android:textStyle="bold"/>
+        <Button
+            android:id="@+id/btnAboutBack"
+            android:text="&#8592; Назад"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:text="Проект WkoNtakt является клиентом PIK на Android 4.4.4 на основе открытого исходного кода Mikhail."
-        android:textSize="16sp"
-        android:lineSpacingExtra="4dp"/>
-</LinearLayout>
+        <TextView
+            android:text="О нас"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:layout_marginTop="8dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
+        <TextView
+            android:text="WkoNtakte — лёгкий мессенджер, собранный как маленькая соцсеть для своих.\n\nЗдесь можно писать друзьям по юзернейму, вести диалоги и не думать о тяжёлых приложениях: всё летает даже на старых телефонах.\n\nЧто внутри:\n\n• Диалоги один на один\n• Поиск людей по юзернейму\n• Список людей — случайные знакомства\n• Профиль с именем и статусом\n• Синхронизация через облако — история писем не теряется\n\nВерсия 1.0. Сделано с любовью и без дизайнера.\n\nЕсли что-то сломалось — просто закрой и открой приложение. Как и в жизни."
+            android:textSize="15sp"
+            android:lineSpacingExtra="4dp"
+            android:layout_marginTop="16dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+    </LinearLayout>
+</ScrollView>
