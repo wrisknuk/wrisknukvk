@@ -11,8 +11,9 @@ import java.util.List;
 
 public class LoginActivity extends AppCompatActivity {
 
-    // Служебный домен для регистрации по юзернейму (Firebase требует email-формат)
-    private static final String LOGIN_DOMAIN = "@pik.local";
+    // Служебный домен для регистрации и входа по юзернейму.
+    // Тот же, что был в первой версии (и как в веб-клиенте): username + @users.pik.app
+    private static final String LOGIN_DOMAIN = "@users.pik.app";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,14 +37,14 @@ public class LoginActivity extends AppCompatActivity {
 
             new Thread(() -> {
                 // Кандидаты идентификатора. Вариант без @ никогда не отправляем —
-                // Firebase отбивает его как INVALID_EMAIL, это и была та "инвалид емаил"
+                // Firebase отбивает его как INVALID_EMAIL
                 List<String> candidates = new ArrayList<>();
                 if (raw.contains("@")) {
-                    candidates.add(raw);                  // как в первой версии — шлём как есть
+                    candidates.add(raw);                  // шлём как есть
                 } else {
                     String webEmail = PikApi.getUsernameEmail(un); // как в веб-клиенте
                     if (webEmail != null) candidates.add(webEmail);
-                    candidates.add(un + LOGIN_DOMAIN);
+                    candidates.add(un + LOGIN_DOMAIN);    // схема первой версии
                 }
 
                 Exception last = null;
