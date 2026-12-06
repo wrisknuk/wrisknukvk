@@ -218,7 +218,7 @@ public class PikApi {
         if (unameDoc == null || !unameDoc.has("uid")) {
             throw new Exception("Пользователь @" + target + " не найден");
         }
-        String otherUid = unameDoc.optJSONObject("uid").getString("stringValue");
+        String otherUid = unameDoc.getJSONObject("uid").getString("stringValue");
 
         String[] pair = new String[]{myUid, otherUid};
         Arrays.sort(pair);
@@ -322,9 +322,9 @@ public class PikApi {
             if (!resp.isSuccessful() || resp.body() == null) return result;
             JSONArray arr = new JSONArray(resp.body().string());
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.optJSONObject(i);
+                JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject doc = row.optJSONObject("document");
+                JSONObject doc = row.getJSONObject("document");
                 String fullName = doc.getString("name");
                 String chatId = fullName.substring(fullName.lastIndexOf('/') + 1);
                 JSONObject fields = doc.optJSONObject("fields");
@@ -336,9 +336,9 @@ public class PikApi {
                 String title = "";
                 String lastText = "Нет сообщений";
                 if (fields.has("lastMessage")) {
-                    JSONObject lm = fields.optJSONObject("lastMessage").optJSONObject("mapValue");
+                    JSONObject lm = fields.getJSONObject("lastMessage").optJSONObject("mapValue");
                     if (lm != null && lm.has("fields")) {
-                        JSONObject lmf = lm.optJSONObject("fields");
+                        JSONObject lmf = lm.getJSONObject("fields");
                         if (lmf.has("text")) {
                             lastText = lmf.optJSONObject("text").optString("stringValue", "");
                         }
@@ -346,13 +346,13 @@ public class PikApi {
                 }
 
                 if (fields.has("members")) {
-                    JSONArray members = fields.optJSONObject("members")
+                    JSONArray members = fields.getJSONObject("members")
                             .optJSONObject("arrayValue") != null
-                            ? fields.optJSONObject("members").optJSONObject("arrayValue").optJSONArray("values")
+                            ? fields.getJSONObject("members").getJSONObject("arrayValue").optJSONArray("values")
                             : null;
                     if (members != null) {
                         for (int m = 0; m < members.length(); m++) {
-                            String uid = members.optJSONObject(m).optString("stringValue", "");
+                            String uid = members.getJSONObject(m).optString("stringValue", "");
                             if (!uid.isEmpty() && !uid.equals(myUid)) {
                                 title = resolveDisplayName(uid, "@" + myUsername);
                                 break;
@@ -393,9 +393,9 @@ public class PikApi {
             if (!resp.isSuccessful() || resp.body() == null) return list;
             JSONArray arr = new JSONArray(resp.body().string());
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.optJSONObject(i);
+                JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject fields = row.optJSONObject("document").optJSONObject("fields");
+                JSONObject fields = row.getJSONObject("document").optJSONObject("fields");
                 if (fields == null) continue;
                 String senderId = fields.has("senderId") ? fields.optJSONObject("senderId").optString("stringValue", "") : "";
                 String text = fields.has("text") ? fields.optJSONObject("text").optString("stringValue", "") : "";
@@ -455,9 +455,9 @@ public class PikApi {
             if (!resp.isSuccessful() || resp.body() == null) return result;
             JSONArray arr = new JSONArray(resp.body().string());
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.optJSONObject(i);
+                JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject doc = row.optJSONObject("document");
+                JSONObject doc = row.getJSONObject("document");
                 String docName = doc.getString("name");
                 String uid = docName.substring(docName.lastIndexOf('/') + 1);
                 if (uid.equals(myUid)) continue;
@@ -497,9 +497,9 @@ public class PikApi {
             if (!resp.isSuccessful() || resp.body() == null) return list;
             JSONArray arr = new JSONArray(resp.body().string());
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.optJSONObject(i);
+                JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject fields = row.optJSONObject("document").optJSONObject("fields");
+                JSONObject fields = row.getJSONObject("document").optJSONObject("fields");
                 if (fields == null) continue;
                 String authorName = fields.has("authorName") ? fields.optJSONObject("authorName").optString("stringValue", "") : "";
                 String text = fields.has("text") ? fields.optJSONObject("text").optString("stringValue", "") : "";
@@ -581,9 +581,9 @@ public class PikApi {
             if (!resp.isSuccessful() || resp.body() == null) return result;
             JSONArray arr = new JSONArray(resp.body().string());
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject row = arr.optJSONObject(i);
+                JSONObject row = arr.getJSONObject(i);
                 if (!row.has("document")) continue;
-                JSONObject doc = row.optJSONObject("document");
+                JSONObject doc = row.getJSONObject("document");
                 String fullName = doc.getString("name");
                 String id = fullName.substring(fullName.lastIndexOf('/') + 1);
                 JSONObject f = doc.optJSONObject("fields");

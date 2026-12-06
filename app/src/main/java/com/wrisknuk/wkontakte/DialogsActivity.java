@@ -15,6 +15,7 @@ import java.util.List;
 
 public class DialogsActivity extends AppCompatActivity {
     private List<PikApi.ChatItem> chats = new ArrayList<>();
+    private List<PikApi.ChannelInfo> channels = new ArrayList<>();
     private final List<String> rows = new ArrayList<>();
     private ArrayAdapter<String> adapter;
     private ListView lvDialogs;
@@ -51,12 +52,18 @@ public class DialogsActivity extends AppCompatActivity {
         });
 
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= chats.size()) return;
-            PikApi.ChatItem item = chats.get(position);
-            Intent i = new Intent(this, ChatActivity.class);
-            i.putExtra("chatId", item.id);
-            i.putExtra("chatTitle", item.title);
-            startActivity(i);
+            if (position < chats.size()) {
+                PikApi.ChatItem item = chats.get(position);
+                Intent i = new Intent(this, ChatActivity.class);
+                i.putExtra("chatId", item.id);
+                i.putExtra("chatTitle", item.title);
+                startActivity(i);
+            } else {
+                int ci = position - chats.size();
+                if (ci >= channels.size()) return;
+                PikApi.ChannelInfo ch = channels.get(ci);
+                openWall(ch.id, ch.title);
+            }
         });
     }
 
@@ -112,22 +119,32 @@ public class DialogsActivity extends AppCompatActivity {
         new Thread(() -> {
             Exception err = null;
             List<PikApi.ChatItem> fresh = new ArrayList<>();
+            List<PikApi.ChannelInfo> freshChannels = new ArrayList<>();
             try {
                 fresh = PikApi.loadChats();
             } catch (Exception e) {
                 err = e;
             }
+            try {
+                freshChannels = PikApi.loadChannels();
+            } catch (Exception ignored) {
+            }
             final Exception e2 = err;
             final List<PikApi.ChatItem> toShow = fresh;
+            final List<PikApi.ChannelInfo> toShowChannels = freshChannels;
             runOnUiThread(() -> {
                 if (e2 != null) {
                     Toast.makeText(this, "Не удалось загрузить диалоги: " + e2.getMessage(), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 chats = toShow;
+                channels = toShowChannels;
                 rows.clear();
                 for (PikApi.ChatItem c : chats) {
                     rows.add(c.title + "\n" + c.lastText);
+                }
+                for (PikApi.ChannelInfo c : channels) {
+                    rows.add("[канал] " + c.title + "\n" + c.lastPost);
                 }
                 if (rows.isEmpty()) rows.add("Диалогов пока нет. Введите юзернейм сверху и нажмите Начать");
                 adapter.notifyDataSetChanged();
