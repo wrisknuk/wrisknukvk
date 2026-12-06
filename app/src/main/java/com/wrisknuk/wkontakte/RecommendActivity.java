@@ -2,86 +2,83 @@ package com.wrisknuk.wkontakte;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.ListView;
-import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 public class RecommendActivity extends AppCompatActivity {
-    private List<PikApi.UserInfo> users = new ArrayList<>();
-    private final List<String> rows = new ArrayList<>();
+    private Button btnBack;
+    private ListView lvRecommend;
+    private final List<PikApi.UserItem> usersList = new ArrayList<>();
+    private final List<String> titles = new ArrayList<>();
     private ArrayAdapter<String> adapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_recommend);
-
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
-        ((ListView) findViewById(R.id.lvUsers)).setAdapter(adapter);
-
-        findViewById(R.id.btnBackRec).setOnClickListener(v -> finish());
-        findViewById(R.id.btnRefreshRec).setOnClickListener(v -> load());
-
-        ((ListView) findViewById(R.id.lvUsers)).setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= users.size()) return;
-            final PikApi.UserInfo u = users.get(position);
-            new Thread(() -> {
-                Exception err = null;
-                String chatId = null;
-                try {
-                    chatId = PikApi.startDirectChatByUsername(u.username);
-                } catch (Exception e) {
-                    err = e;
-                }
-                final Exception e2 = err;
-                final String cid = chatId;
-                runOnUiThread(() -> {
-                    if (e2 != null) {
-                        Toast.makeText(this, e2.getMessage(), Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    Intent i = new Intent(this, ChatActivity.class);
-                    i.putExtra("chatId", cid);
-                    i.putExtra("chatTitle", u.name.isEmpty() ? "@" + u.username : u.name);
-                    startActivity(i);
-                });
-            }).start();
+        setContentView(R.layout.activity_people);
+        btnBack = findViewById(R.id.btnBack);
+        lvRecommend = findViewById(R.id.lvPeople);
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, titles);
+        lvRecommend.setAdapter(adapter);
+        btnBack.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); }
         });
-
+        lvRecommend.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < usersList.size()) openChat(usersList.get(position));
+            }
+        });
         load();
     }
 
     private void load() {
-        new Thread(() -> {
-            Exception err = null;
-            List<PikApi.UserInfo> fresh = new ArrayList<>();
-            try {
-                fresh = PikApi.loadUsers(50);
-                Collections.shuffle(fresh);
-            } catch (Exception e) {
-                err = e;
+        final String myUid = PikApi.getUid(this);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<PikApi.UserItem> list = new ArrayList<>();
+                final List<String> lines = new ArrayList<>();
+                for (PikApi.UserItem u : PikApi.loadUsers(RecommendActivity.this)) {
+                    if (!u.uid.equals(myUid)) {
+                        list.add(u);
+                        String dn = u.name.isEmpty() ? u.username : u.name;
+                        String sp = u.status.isEmpty() ? "" : "\n" + u.status;
+                        lines.add(dn + " (@" + u.username + ")" + sp);
+                    }
+                }
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        usersList.clear();
+                        titles.clear();
+                        usersList.addAll(list);
+                        titles.addAll(lines);
+                        adapter.notifyDataSetChanged();
+                    }
+                });
             }
-            final Exception e2 = err;
-            final List<PikApi.UserInfo> toShow = fresh;
-            runOnUiThread(() -> {
-                if (e2 != null) {
-                    Toast.makeText(this, "Не удалось загрузить людей: " + e2.getMessage(), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                users = toShow;
-                rows.clear();
-                for (PikApi.UserInfo u : users) {
-                    String title = u.name.isEmpty() ? "@" + u.username : u.name;
-                    String status = u.status.isEmpty() ? "" : "\n" + u.status;
-                    rows.add(title + status);
-                }
-                if (rows.isEmpty()) rows.add("Пока только ты. Позови друзей — они появятся здесь");
-                adapter.notifyDataSetChanged();
-            });
+        }).start();
+    }
+
+    private void openChat(final PikApi.UserItem target) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final String chatId = PikApi.getOrCreateDmChat(RecommendActivity.this, target.uid);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (chatId != null) {
+                            Intent i = new Intent(RecommendActivity.this, ChatActivity.class);
+                            i.putExtra("chatId", chatId);
+                            i.putExtra("title", target.name.isEmpty() ? target.username : target.name);
+                            startActivity(i);
+                        }
+                    }
+                });
+            }
         }).start();
     }
 }
