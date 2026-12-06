@@ -162,7 +162,7 @@ public class PikApi {
 
 
     // Метка времени в формате Firestore (serverValue тут не работает — отсюда была ошибка 400)
-    public static JSONObject tsVal() {
+    public static JSONObject tsVal() throws JSONException {
         return new JSONObject().put("timestampValue", isoNow());
     }
 
