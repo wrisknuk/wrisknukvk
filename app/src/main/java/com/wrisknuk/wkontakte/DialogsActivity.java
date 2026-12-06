@@ -1,6 +1,7 @@
 package com.wrisknuk.wkontakte;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.ArrayAdapter;
@@ -40,16 +41,19 @@ public class DialogsActivity extends AppCompatActivity {
 
         fillMenuHeader();
         ListView menu = findViewById(R.id.menuList);
-        final String[] items = {"Диалоги", "Профиль", "Моя стена", "Люди", "Каналы", "О нас"};
+        final String[] items = {"Диалоги", "Профиль", "Моя стена", "Люди", "Лента", "Каналы", "О нас"};
         menu.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
         menu.setOnItemClickListener((parent, view, position, id) -> {
             drawer.closeDrawer(Gravity.START);
             if (position == 1) startActivity(new Intent(this, ProfileActivity.class));
             if (position == 2) openWall(PikApi.myUid, "Моя стена");
             if (position == 3) startActivity(new Intent(this, RecommendActivity.class));
-            if (position == 4) startActivity(new Intent(this, ChannelsActivity.class));
-            if (position == 5) startActivity(new Intent(this, AboutActivity.class));
+            if (position == 4) startActivity(new Intent(this, FeedActivity.class));
+            if (position == 5) startActivity(new Intent(this, ChannelsActivity.class));
+            if (position == 6) startActivity(new Intent(this, AboutActivity.class));
         });
+
+        maybeAutoLogin();
 
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
             if (position < chats.size()) {
@@ -115,7 +119,56 @@ public class DialogsActivity extends AppCompatActivity {
         }).start();
     }
 
+    private void maybeAutoLogin() {
+        if (!PikApi.idToken.isEmpty()) return;
+        SharedPreferences prefs = getSharedPreferences("wk_auth", MODE_PRIVATE);
+        final String u = prefs.getString("user", "");
+        final String p = prefs.getString("pass", "");
+        if (u.isEmpty() || p.isEmpty()) {
+            startActivity(new Intent(this, LoginActivity.class));
+            finish();
+            return;
+        }
+        findViewById(R.id.btnStartChat).setEnabled(false);
+        new Thread(() -> {
+            Exception last = null;
+            boolean ok = false;
+            List<String> candidates = new ArrayList<>();
+            if (u.contains("@")) {
+                candidates.add(u);
+            } else {
+                String un = u.replaceFirst("^@", "").toLowerCase();
+                String webEmail = PikApi.getUsernameEmail(un);
+                if (webEmail != null) candidates.add(webEmail);
+                candidates.add(un + PikApi.LOGIN_DOMAIN);
+            }
+            for (String cand : candidates) {
+                try {
+                    PikApi.login(cand, p);
+                    ok = true;
+                    break;
+                } catch (Exception e) {
+                    last = e;
+                }
+            }
+            final Exception e2 = last;
+            final boolean ok2 = ok;
+            runOnUiThread(() -> {
+                findViewById(R.id.btnStartChat).setEnabled(true);
+                if (ok2) {
+                    fillMenuHeader();
+                    load();
+                } else {
+                    if (e2 != null) Toast.makeText(this, e2.getMessage(), Toast.LENGTH_SHORT).show();
+                    startActivity(new Intent(this, LoginActivity.class));
+                    finish();
+                }
+            });
+        }).start();
+    }
+
     private void load() {
+        if (PikApi.idToken.isEmpty()) return;
         new Thread(() -> {
             Exception err = null;
             List<PikApi.ChatItem> fresh = new ArrayList<>();

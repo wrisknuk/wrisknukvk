@@ -45,6 +45,8 @@ public class PikApi {
     public static String myName = "";
     public static String myStatus = "";
 
+    private static long tokenTime = 0;
+
     private static OkHttpClient client;
 
     public static OkHttpClient getClient() {
@@ -96,6 +98,31 @@ public class PikApi {
         return null;
     }
 
+    public static synchronized void refreshIdToken() throws Exception {
+        if (refreshToken.isEmpty()) throw new Exception("Нужно войти заново");
+        JSONObject body = new JSONObject();
+        body.put("grant_type", "refresh_token");
+        body.put("refresh_token", refreshToken);
+        Request req = new Request.Builder()
+                .url("https://securetoken.googleapis.com/v1/token?key=" + API_KEY)
+                .post(RequestBody.create(JSON, body.toString()))
+                .build();
+        try (Response resp = getClient().newCall(req).execute()) {
+            String respStr = resp.body() != null ? resp.body().string() : "";
+            JSONObject json = new JSONObject(respStr);
+            if (!resp.isSuccessful()) throw new Exception("Сессия истекла, войдите заново");
+            idToken = json.getString("id_token");
+            refreshToken = json.optString("refresh_token", refreshToken);
+            tokenTime = System.currentTimeMillis();
+        }
+    }
+
+    public static synchronized void ensureFresh() throws Exception {
+        if (idToken.isEmpty()) return;
+        if (System.currentTimeMillis() - tokenTime < 45L * 60L * 1000L) return;
+        refreshIdToken();
+    }
+
     public static void login(String email, String password) throws Exception {
         JSONObject body = new JSONObject();
         body.put("email", email);
@@ -113,6 +140,7 @@ public class PikApi {
             if (!resp.isSuccessful()) throw new Exception(authError(json, "Ошибка входа"));
             idToken = json.getString("idToken");
             refreshToken = json.optString("refreshToken", "");
+            tokenTime = System.currentTimeMillis();
             myUid = json.getString("localId");
             String emailIn = json.optString("email", "");
             myUsername = emailIn.endsWith(LOGIN_DOMAIN)
@@ -169,6 +197,7 @@ public class PikApi {
             if (!resp.isSuccessful()) throw new Exception(authError(json, "Ошибка регистрации"));
             idToken = json.getString("idToken");
             refreshToken = json.optString("refreshToken", "");
+            tokenTime = System.currentTimeMillis();
             myUid = json.getString("localId");
             myUsername = username;
             myName = cleanName;
@@ -190,6 +219,7 @@ public class PikApi {
     }
 
     public static void updateProfile(String name, String status) throws Exception {
+        ensureFresh();
         String cleanName = name.trim();
         if (cleanName.isEmpty()) throw new Exception("Имя не может быть пустым");
         JSONObject f = new JSONObject();
@@ -250,6 +280,7 @@ public class PikApi {
 
     public static JSONObject getDocumentFields(String docPath) {
         try {
+            ensureFresh();
             Request.Builder rb = new Request.Builder().url(FIRESTORE_BASE + "/" + docPath).get();
             if (!idToken.isEmpty()) rb.addHeader("Authorization", "Bearer " + idToken);
             try (Response resp = getClient().newCall(rb.build()).execute()) {
@@ -263,6 +294,7 @@ public class PikApi {
     }
 
     public static void patchDocument(String docPath, JSONObject fields) throws Exception {
+        ensureFresh();
         JSONObject doc = new JSONObject().put("fields", fields);
         Request req = new Request.Builder()
                 .url(FIRESTORE_BASE + "/" + docPath)
@@ -277,6 +309,7 @@ public class PikApi {
     }
 
     public static void patchDocumentWithMask(String docPath, JSONObject fields, List<String> maskFields) throws Exception {
+        ensureFresh();
         StringBuilder sb = new StringBuilder(FIRESTORE_BASE).append("/").append(docPath);
         if (maskFields != null && !maskFields.isEmpty()) {
             sb.append("?");
@@ -299,6 +332,7 @@ public class PikApi {
     }
 
     public static List<ChatItem> loadChats() throws Exception {
+        ensureFresh();
         JSONObject query = new JSONObject();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
@@ -369,6 +403,7 @@ public class PikApi {
     }
 
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
+        ensureFresh();
         JSONObject query = new JSONObject();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
@@ -406,6 +441,7 @@ public class PikApi {
     }
 
     public static void sendMessage(String chatId, String text) throws Exception {
+        ensureFresh();
         String clean = text.trim();
         if (clean.isEmpty()) throw new Exception("Пустое сообщение");
         String now = isoNow();
@@ -436,6 +472,7 @@ public class PikApi {
     }
 
     public static List<UserInfo> loadUsers(int limit) throws Exception {
+        ensureFresh();
         JSONObject query = new JSONObject();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
@@ -473,6 +510,7 @@ public class PikApi {
     }
 
     public static List<PostItem> loadWallPosts(String wallId) throws Exception {
+        ensureFresh();
         JSONObject query = new JSONObject();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
@@ -511,6 +549,7 @@ public class PikApi {
     }
 
     public static void publishWallPost(String wallId, String text) throws Exception {
+        ensureFresh();
         String clean = text.trim();
         if (clean.isEmpty()) throw new Exception("Введите текст записи");
         String now = isoNow();
@@ -537,14 +576,26 @@ public class PikApi {
     }
 
     public static String normalizeChannelSlug(String raw) {
-        String s = raw.trim().toLowerCase(Locale.US).replace(' ', '_');
-        s = s.replaceAll("[^a-z0-9_]", "");
+        String s = raw.trim().toLowerCase(Locale.US);
+        String[] from = {"а","б","в","г","д","е","ё","ж","з","и","й","к","л","м","н","о","п","р","с","т","у","ф","х","ц","ч","ш","щ","ъ","ы","ь","э","ю","я"};
+        String[] to = {"a","b","v","g","d","e","e","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","h","c","ch","sh","sh","","y","","e","yu","ya"};
+        StringBuilder sb = new StringBuilder();
+        for (int ci = 0; ci < s.length(); ci++) {
+            String cs = String.valueOf(s.charAt(ci));
+            boolean replaced = false;
+            for (int i = 0; i < from.length; i++) {
+                if (cs.equals(from[i])) { sb.append(to[i]); replaced = true; break; }
+            }
+            if (!replaced) sb.append(cs);
+        }
+        s = sb.toString().replace(' ', '_').replaceAll("[^a-z0-9_]", "");
         while (s.startsWith("_")) s = s.substring(1);
         while (s.endsWith("_")) s = s.substring(0, s.length() - 1);
         return s;
     }
 
     public static String createOrOpenChannel(String raw) throws Exception {
+        ensureFresh();
         String slug = normalizeChannelSlug(raw);
         if (slug.isEmpty()) {
             throw new Exception("Название канала: только латиница, цифры и _");
@@ -562,6 +613,7 @@ public class PikApi {
     }
 
     public static List<ChannelInfo> loadChannels() throws Exception {
+        ensureFresh();
         JSONObject query = new JSONObject();
         JSONObject structured = new JSONObject();
         JSONArray from = new JSONArray();
@@ -594,6 +646,45 @@ public class PikApi {
             }
         }
         return result;
+    }
+
+    public static List<PostItem> loadFeed() throws Exception {
+        ensureFresh();
+        JSONObject query = new JSONObject();
+        JSONObject structured = new JSONObject();
+        JSONArray from = new JSONArray();
+        from.put(new JSONObject().put("collectionId", "posts").put("allDescendants", true));
+        structured.put("from", from);
+        JSONArray orderBy = new JSONArray();
+        orderBy.put(new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "createdAt"))
+                .put("direction", "DESCENDING"));
+        structured.put("orderBy", orderBy);
+        structured.put("limit", 100);
+        query.put("structuredQuery", structured);
+
+        Request req = new Request.Builder()
+                .url(FIRESTORE_BASE + ":runQuery")
+                .addHeader("Authorization", "Bearer " + idToken)
+                .post(RequestBody.create(JSON, query.toString()))
+                .build();
+
+        List<PostItem> list = new ArrayList<>();
+        try (Response resp = getClient().newCall(req).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) return list;
+            JSONArray arr = new JSONArray(resp.body().string());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject row = arr.getJSONObject(i);
+                if (!row.has("document")) continue;
+                JSONObject fields = row.getJSONObject("document").optJSONObject("fields");
+                if (fields == null) continue;
+                String authorName = fields.has("authorName") ? fields.optJSONObject("authorName").optString("stringValue", "") : "";
+                String text = fields.has("text") ? fields.optJSONObject("text").optString("stringValue", "") : "";
+                String createdAt = fields.has("createdAt") ? fields.optJSONObject("createdAt").optString("timestampValue", "") : "";
+                list.add(new PostItem(authorName, text, createdAt));
+            }
+        }
+        return list;
     }
 
     public static JSONObject strVal(String s) throws Exception {
