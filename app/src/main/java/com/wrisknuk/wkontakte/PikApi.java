@@ -69,10 +69,13 @@ public class PikApi {
         public String authorId = "";
         public String author = "";
         public String authorName = "";
+        public String authorTitle = "";
         public String text = "";
         public String image = "";
         public long createdAt = 0;
         public long time = 0;
+        public boolean isChannel = false;
+        public String targetChatId = "";
     }
 
     private static final OkHttpClient http = new OkHttpClient.Builder()
@@ -317,6 +320,7 @@ public class PikApi {
             p.authorName = str(f, "authorName");
             if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
             p.author = p.authorName;
+            p.authorTitle = p.authorName;
             p.text = str(f, "text");
             p.image = str(f, "image");
             p.createdAt = lng(f, "createdAt");
@@ -385,7 +389,7 @@ public class PikApi {
         return new JSONArray(s);
     }
 
-    private static JSONObject wrap(JSONObject fieldFilter) {
+    private static JSONObject wrap(JSONObject fieldFilter) throws Exception {
         return new JSONObject().put("fieldFilter", fieldFilter);
     }
 
@@ -396,7 +400,7 @@ public class PikApi {
                 .put("value", new JSONObject().put("stringValue", value));
     }
 
-    private static JSONObject fArr(String path, String value) {
+    private static JSONObject fArr(String path, String value) throws Exception {
         return new JSONObject()
                 .put("field", new JSONObject().put("fieldPath", path))
                 .put("op", "ARRAY_CONTAINS")
@@ -440,8 +444,8 @@ public class PikApi {
         return new JSONObject(s);
     }
 
-    private static JSONObject sv(String v) { return new JSONObject().put("stringValue", v); }
-    private static JSONObject iv(long v) { return new JSONObject().put("integerValue", v); }
+    private static JSONObject sv(String v) throws Exception { return new JSONObject().put("stringValue", v); }
+    private static JSONObject iv(long v) throws Exception { return new JSONObject().put("integerValue", v); }
 
     private static String str(JSONObject f, String key) {
         JSONObject v = f.optJSONObject(key);
