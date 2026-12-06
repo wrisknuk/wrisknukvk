@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.util.Base64;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -14,6 +13,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -26,10 +26,9 @@ import okhttp3.Response;
 
 public class PikApi {
 
-    private static final String PROJECT_ID = "massage-6bf45";
-    private static final String FIREBASE_API_KEY = "AIzaSyAj3vEkxJEAGLlwMSiNDf255vTVHHQ9boE";
-    private static final String EMAIL_DOMAIN = "@users.pik.app";
-    private static final String FS = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
+    private static final String DB = "https://wkontakt-default-rtdb.firebaseio.com";
+    private static final String FIREBASE_API_KEY = "AIzaSyAdMfOvatve4ZhWV4ty3fnWI5IeWjB83CQ";
+    private static final String EMAIL_DOMAIN = "@wkontakt.app";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     // ==== Сессия ====
@@ -93,7 +92,7 @@ public class PikApi {
                 .put("email", username.trim().toLowerCase() + EMAIL_DOMAIN)
                 .put("password", password)
                 .put("returnSecureToken", true);
-        JSONObject j = postJson("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body, null);
+        JSONObject j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body);
         idToken = j.getString("idToken");
         myUid = j.getString("localId");
         loadMyProfile();
@@ -105,29 +104,28 @@ public class PikApi {
                 .put("email", username + EMAIL_DOMAIN)
                 .put("password", password)
                 .put("returnSecureToken", true);
-        JSONObject j = postJson("https://identitytoolkit.googleapis.com/v1/accounts:signUpNewUser?key=" + FIREBASE_API_KEY, body, null);
+        JSONObject j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + FIREBASE_API_KEY, body);
         idToken = j.getString("idToken");
         myUid = j.getString("localId");
         myName = name;
         myUsername = username;
         myStatus = "";
         myAvatar = "";
-        JSONObject fields = new JSONObject()
-                .put("username", sv(myUsername))
-                .put("name", sv(myName))
-                .put("status", sv(""))
-                .put("avatar", sv(""));
-        patchJson(FS + "/users/" + myUid, new JSONObject().put("fields", fields));
+        writeJson("PUT", "/users/" + myUid, new JSONObject()
+                .put("username", myUsername)
+                .put("name", myName)
+                .put("status", "")
+                .put("avatar", ""));
+        writeJson("PATCH", "/usernames", new JSONObject().put(myUsername, myUid));
     }
 
     private static void loadMyProfile() throws Exception {
         try {
-            JSONObject doc = getJson(FS + "/users/" + myUid);
-            JSONObject f = doc.getJSONObject("fields");
-            myName = str(f, "name");
-            myUsername = str(f, "username");
-            myStatus = str(f, "status");
-            myAvatar = str(f, "avatar");
+            JSONObject f = jsonGet("/users/" + myUid);
+            myName = f.optString("name", "");
+            myUsername = f.optString("username", "");
+            myStatus = f.optString("status", "");
+            myAvatar = f.optString("avatar", "");
         } catch (Exception e) {
             myName = ""; myUsername = ""; myStatus = ""; myAvatar = "";
         }
@@ -140,30 +138,27 @@ public class PikApi {
 
     // ===================== ЧАТЫ =====================
 
-    /** Чаты: коллекция chats, фильтр members array-contains — как в оригинале. */
     public static List<ChatItem> loadChats() throws Exception {
-        JSONArray rows = runQuery(FS, "chats", wrap(fArr("members", myUid)), null, 100);
+        JSONObject myChats = jsonGet("/userChats/" + myUid);
         List<ChatItem> out = new ArrayList<>();
-        for (int i = 0; i < rows.length(); i++) {
-            if (!rows.getJSONObject(i).has("document")) continue;
-            JSONObject doc = rows.getJSONObject(i).getJSONObject("document");
-            JSONObject f = doc.getJSONObject("fields");
+        Iterator<String> it = myChats.keys();
+        while (it.hasNext()) {
+            String chatId = it.next();
+            JSONObject f = jsonGet("/chats/" + chatId);
+            if (f.length() == 0) continue;
             ChatItem c = new ChatItem();
-            String name = doc.getString("name");
-            c.id = name.substring(name.lastIndexOf('/') + 1);
-            JSONObject membersField = f.optJSONObject("members");
-            if (membersField != null) {
-                JSONArray arr = membersField.getJSONObject("arrayValue").optJSONArray("values");
-                if (arr != null)
-                    for (int k = 0; k < arr.length(); k++) c.members.add(arr.getJSONObject(k).getString("stringValue"));
+            c.id = chatId;
+            JSONObject members = f.optJSONObject("members");
+            if (members != null) {
+                Iterator<String> m = members.keys();
+                while (m.hasNext()) c.members.add(m.next());
             }
             JSONObject lm = f.optJSONObject("lastMessage");
-            if (lm != null && lm.optJSONObject("fields") != null) {
-                JSONObject lf = lm.getJSONObject("fields");
-                c.lastText = str(lf, "text");
-                c.lastSender = str(lf, "senderId");
+            if (lm != null) {
+                c.lastText = lm.optString("text", "");
+                c.lastSender = lm.optString("senderId", "");
             }
-            c.updatedAt = lng(f, "updatedAt");
+            c.updatedAt = f.optLong("updatedAt");
             out.add(c);
         }
         for (ChatItem c : out) {
@@ -181,10 +176,9 @@ public class PikApi {
     private static String cachedName(String uid) {
         if (userNames.containsKey(uid)) return userNames.get(uid);
         try {
-            JSONObject doc = getJson(FS + "/users/" + uid);
-            JSONObject f = doc.getJSONObject("fields");
-            String n = str(f, "name");
-            if (n.isEmpty()) n = "@" + str(f, "username");
+            JSONObject f = jsonGet("/users/" + uid);
+            String n = f.optString("name", "");
+            if (n.isEmpty()) n = "@" + f.optString("username", "");
             userNames.put(uid, n);
             return n;
         } catch (Exception e) {
@@ -193,61 +187,54 @@ public class PikApi {
     }
 
     public static String startDirectChatByUsername(String username) throws Exception {
-        JSONArray rows = runQuery(FS, "users", wrap(fEq("username", username.trim().toLowerCase())), null, 1);
-        String otherUid = null;
-        for (int i = 0; i < rows.length(); i++) {
-            if (rows.getJSONObject(i).has("document")) {
-                String n = rows.getJSONObject(i).getJSONObject("document").getString("name");
-                otherUid = n.substring(n.lastIndexOf('/') + 1);
-            }
-        }
-        if (otherUid == null) throw new ApiError("Пользователь @" + username + " не найден");
+        username = username.trim().toLowerCase();
+        String s = httpGet(DB + "/usernames/" + username + ".json?auth=" + idToken);
+        if (s.isEmpty() || s.equals("null")) throw new ApiError("Пользователь @" + username + " не найден");
+        String otherUid = s.replace("\"", "");
 
-        JSONObject where = new JSONObject().put("compositeFilter", new JSONObject()
-                .put("op", "AND")
-                .put("filters", new JSONArray()
-                        .put(wrap(fArr("members", myUid)))
-                        .put(wrap(fArr("members", otherUid)))));
-        rows = runQuery(FS, "chats", where, null, 1);
-        for (int i = 0; i < rows.length(); i++) {
-            if (rows.getJSONObject(i).has("document")) {
-                String n = rows.getJSONObject(i).getJSONObject("document").getString("name");
-                return n.substring(n.lastIndexOf('/') + 1);
-            }
+        // ищем существующий личный чат
+        JSONObject myChats = jsonGet("/userChats/" + myUid);
+        Iterator<String> it = myChats.keys();
+        while (it.hasNext()) {
+            String chatId = it.next();
+            JSONObject f = jsonGet("/chats/" + chatId);
+            JSONObject members = f.optJSONObject("members");
+            if (members != null && members.has(otherUid)) return chatId;
         }
+
+        // создаём новый
         long now = System.currentTimeMillis();
-        JSONObject fields = new JSONObject()
-                .put("members", new JSONObject().put("arrayValue", new JSONObject().put("values",
-                        new JSONArray()
-                                .put(new JSONObject().put("stringValue", myUid))
-                                .put(new JSONObject().put("stringValue", otherUid)))))
-                .put("createdAt", iv(now))
-                .put("updatedAt", iv(now));
-        JSONObject created = postJson(FS + "/chats", new JSONObject().put("fields", fields), idToken);
-        String n = created.getString("name");
-        return n.substring(n.lastIndexOf('/') + 1);
+        JSONObject resp = writeJson("POST", "/chats", new JSONObject()
+                .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
+                .put("createdAt", now)
+                .put("updatedAt", now));
+        String chatId = resp.getString("name");
+        writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(chatId, true));
+        writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
+        return chatId;
     }
 
     // ===================== СООБЩЕНИЯ =====================
 
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        JSONArray rows = runQuery(FS + "/chats/" + chatId, "messages", null, ord("createdAt", "ASCENDING"), 200);
+        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&limitToLast=200");
+        JSONObject obj = asObject(s);
         List<MsgItem> out = new ArrayList<>();
-        for (int i = 0; i < rows.length(); i++) {
-            if (!rows.getJSONObject(i).has("document")) continue;
-            JSONObject doc = rows.getJSONObject(i).getJSONObject("document");
-            JSONObject f = doc.getJSONObject("fields");
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            JSONObject f = obj.getJSONObject(id);
             MsgItem m = new MsgItem();
-            String name = doc.getString("name");
-            m.id = name.substring(name.lastIndexOf('/') + 1);
-            m.senderId = str(f, "senderId");
+            m.id = id;
+            m.senderId = f.optString("senderId", "");
             m.senderName = cachedName(m.senderId);
-            m.text = str(f, "text");
-            m.image = str(f, "image");
-            m.createdAt = lng(f, "createdAt");
+            m.text = f.optString("text", "");
+            m.image = f.optString("image", "");
+            m.createdAt = f.optLong("createdAt");
             m.mine = m.senderId.equals(myUid);
             out.add(m);
         }
+        Collections.sort(out, (a, b) -> Long.compare(a.createdAt, b.createdAt));
         return out;
     }
 
@@ -255,31 +242,30 @@ public class PikApi {
         if (text == null) text = "";
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
-                .put("text", sv(text))
-                .put("senderId", sv(myUid))
-                .put("createdAt", iv(now));
-        if (image != null && !image.isEmpty()) fields.put("image", sv(image));
-        postJson(FS + "/chats/" + chatId + "/messages", new JSONObject().put("fields", fields), idToken);
+                .put("text", text)
+                .put("senderId", myUid)
+                .put("createdAt", now);
+        if (image != null && !image.isEmpty()) fields.put("image", image);
+        writeJson("POST", "/chats/" + chatId + "/messages", fields);
 
-        JSONObject patch = new JSONObject().put("fields", new JSONObject()
-                .put("lastMessage", new JSONObject().put("mapValue", new JSONObject().put("fields", new JSONObject()
-                        .put("text", sv(text))
-                        .put("senderId", sv(myUid))
-                        .put("image", sv(image == null ? "" : image)))))
-                .put("updatedAt", iv(now)));
-        patchJson(FS + "/chats/" + chatId, patch, "lastMessage", "updatedAt");
+        writeJson("PATCH", "/chats/" + chatId, new JSONObject()
+                .put("lastMessage", new JSONObject()
+                        .put("text", text)
+                        .put("senderId", myUid)
+                        .put("image", image == null ? "" : image))
+                .put("updatedAt", now));
     }
 
     // ===================== ПРОФИЛЬ =====================
 
     public static void updateStatus(String st) throws Exception {
         myStatus = st == null ? "" : st;
-        patchJson(FS + "/users/" + myUid, new JSONObject().put("fields", new JSONObject().put("status", sv(myStatus))), "status");
+        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("status", myStatus));
     }
 
     public static void updateAvatar(String b64) throws Exception {
         myAvatar = b64 == null ? "" : b64;
-        patchJson(FS + "/users/" + myUid, new JSONObject().put("fields", new JSONObject().put("avatar", sv(myAvatar))), "avatar");
+        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("avatar", myAvatar));
     }
 
     // ===================== СТЕНА =====================
@@ -287,47 +273,56 @@ public class PikApi {
     public static void publishWallPost(String text, String image) throws Exception {
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
-                .put("authorId", sv(myUid))
-                .put("authorName", sv(myName))
-                .put("text", sv(text == null ? "" : text))
-                .put("createdAt", iv(now));
-        if (image != null && !image.isEmpty()) fields.put("image", sv(image));
-        postJson(FS + "/posts", new JSONObject().put("fields", fields), idToken);
+                .put("authorId", myUid)
+                .put("authorName", myName)
+                .put("text", text == null ? "" : text)
+                .put("createdAt", now);
+        if (image != null && !image.isEmpty()) fields.put("image", image);
+        JSONObject resp = writeJson("POST", "/posts", fields);
+        String id = resp.optString("name", "");
+        if (!id.isEmpty()) writeJson("PATCH", "/userPosts/" + myUid, new JSONObject().put(id, true));
     }
 
     public static List<PostItem> loadMyWall() throws Exception {
-        JSONArray rows = runQuery(FS, "posts", wrap(fEq("authorId", myUid)), null, 100);
-        List<PostItem> out = parsePosts(rows);
+        JSONObject idx = jsonGet("/userPosts/" + myUid);
+        List<PostItem> out = new ArrayList<>();
+        Iterator<String> it = idx.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            JSONObject f = jsonGet("/posts/" + id);
+            if (f.length() == 0) continue;
+            out.add(parsePost(id, f));
+        }
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
-        JSONArray rows = runQuery(FS, "posts", null, ord("createdAt", "DESCENDING"), 50);
-        return parsePosts(rows);
+        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&limitToLast=50");
+        JSONObject obj = asObject(s);
+        List<PostItem> out = new ArrayList<>();
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            out.add(parsePost(id, obj.getJSONObject(id)));
+        }
+        Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
+        return out;
     }
 
-    private static List<PostItem> parsePosts(JSONArray rows) throws Exception {
-        List<PostItem> out = new ArrayList<>();
-        for (int i = 0; i < rows.length(); i++) {
-            if (!rows.getJSONObject(i).has("document")) continue;
-            JSONObject doc = rows.getJSONObject(i).getJSONObject("document");
-            JSONObject f = doc.getJSONObject("fields");
-            PostItem p = new PostItem();
-            String name = doc.getString("name");
-            p.id = name.substring(name.lastIndexOf('/') + 1);
-            p.authorId = str(f, "authorId");
-            p.authorName = str(f, "authorName");
-            if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
-            p.author = p.authorName;
-            p.authorTitle = p.authorName;
-            p.text = str(f, "text");
-            p.image = str(f, "image");
-            p.createdAt = lng(f, "createdAt");
-            p.time = p.createdAt;
-            out.add(p);
-        }
-        return out;
+    private static PostItem parsePost(String id, JSONObject f) {
+        PostItem p = new PostItem();
+        p.id = id;
+        p.authorId = f.optString("authorId", "");
+        p.authorName = f.optString("authorName", "");
+        if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
+        p.author = p.authorName;
+        p.authorTitle = p.authorName;
+        p.text = f.optString("text", "");
+        p.image = f.optString("image", "");
+        p.createdAt = f.optLong("createdAt");
+        p.time = p.createdAt;
+        return p;
     }
 
     // ===================== КАРТИНКИ =====================
@@ -371,105 +366,53 @@ public class PikApi {
 
     // ===================== СЕТЬ И HELPERS =====================
 
-    private static JSONArray runQuery(String parentUrl, String collectionId, JSONObject where, JSONArray orderBy, int limit) throws Exception {
-        JSONObject sq = new JSONObject()
-                .put("from", new JSONArray().put(new JSONObject().put("collectionId", collectionId)))
-                .put("limit", limit);
-        if (where != null) sq.put("where", where);
-        if (orderBy != null) sq.put("orderBy", orderBy);
-        JSONObject body = new JSONObject().put("structuredQuery", sq);
-        Request req = new Request.Builder()
-                .url(parentUrl + ":runQuery")
-                .header("Authorization", "Bearer " + idToken)
-                .post(RequestBody.create(JSON, body.toString()))
-                .build();
+    private static String httpGet(String url) throws Exception {
+        Request req = new Request.Builder().url(url).get().build();
         Response r = http.newCall(req).execute();
         String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(s.isEmpty() ? "Ошибка HTTP " + r.code() : extractError(new JSONObject(s)));
-        return new JSONArray(s);
+        if (!r.isSuccessful()) throw new ApiError(extractError(s));
+        return s;
     }
 
-    private static JSONObject wrap(JSONObject fieldFilter) throws Exception {
-        return new JSONObject().put("fieldFilter", fieldFilter);
+    private static JSONObject jsonGet(String path) throws Exception {
+        return asObject(httpGet(DB + path + ".json?auth=" + idToken));
     }
 
-    private static JSONObject fEq(String path, String value) throws Exception {
-        return new JSONObject()
-                .put("field", new JSONObject().put("fieldPath", path))
-                .put("op", "EQUAL")
-                .put("value", new JSONObject().put("stringValue", value));
-    }
-
-    private static JSONObject fArr(String path, String value) throws Exception {
-        return new JSONObject()
-                .put("field", new JSONObject().put("fieldPath", path))
-                .put("op", "ARRAY_CONTAINS")
-                .put("value", new JSONObject().put("stringValue", value));
-    }
-
-    private static JSONArray ord(String path, String dir) throws Exception {
-        return new JSONArray().put(new JSONObject()
-                .put("field", new JSONObject().put("fieldPath", path))
-                .put("direction", dir));
-    }
-
-    private static JSONObject postJson(String url, JSONObject body, String token) throws Exception {
-        Request.Builder b = new Request.Builder().url(url).post(RequestBody.create(JSON, body.toString()));
-        if (token != null && !token.isEmpty()) b.header("Authorization", "Bearer " + token);
+    private static JSONObject writeJson(String method, String path, JSONObject body) throws Exception {
+        Request.Builder b = new Request.Builder().url(DB + path + ".json?auth=" + idToken);
+        if (method.equals("PUT")) b.put(RequestBody.create(JSON, body.toString()));
+        else if (method.equals("PATCH")) b.patch(RequestBody.create(JSON, body.toString()));
+        else b.post(RequestBody.create(JSON, body.toString()));
         Response r = http.newCall(b.build()).execute();
         String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(s.isEmpty() ? "Ошибка HTTP " + r.code() : extractError(new JSONObject(s)));
-        return new JSONObject(s);
+        if (!r.isSuccessful()) throw new ApiError(extractError(s));
+        return asObject(s);
     }
 
-    private static JSONObject patchJson(String url, JSONObject body, String... fieldPaths) throws Exception {
-        StringBuilder u = new StringBuilder(url);
-        for (int i = 0; i < fieldPaths.length; i++)
-            u.append(i == 0 ? "?" : "&").append("updateMask.fieldPaths=").append(fieldPaths[i]);
-        Request req = new Request.Builder().url(u.toString())
-                .header("Authorization", "Bearer " + idToken)
-                .patch(RequestBody.create(JSON, body.toString()))
-                .build();
+    private static JSONObject postAuth(String url, JSONObject body) throws Exception {
+        Request req = new Request.Builder().url(url).post(RequestBody.create(JSON, body.toString())).build();
         Response r = http.newCall(req).execute();
         String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(s.isEmpty() ? "Ошибка HTTP " + r.code() : extractError(new JSONObject(s)));
+        if (!r.isSuccessful()) throw new ApiError(extractError(s));
         return new JSONObject(s);
     }
 
-    private static JSONObject getJson(String url) throws Exception {
-        Request req = new Request.Builder().url(url).header("Authorization", "Bearer " + idToken).get().build();
-        Response r = http.newCall(req).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(s.isEmpty() ? "Ошибка HTTP " + r.code() : extractError(new JSONObject(s)));
+    private static JSONObject asObject(String s) throws Exception {
+        if (s == null || s.isEmpty() || s.equals("null")) return new JSONObject();
         return new JSONObject(s);
     }
 
-    private static JSONObject sv(String v) throws Exception { return new JSONObject().put("stringValue", v); }
-    private static JSONObject iv(long v) throws Exception { return new JSONObject().put("integerValue", v); }
-
-    private static String str(JSONObject f, String key) {
-        JSONObject v = f.optJSONObject(key);
-        if (v == null) return "";
-        if (v.has("stringValue")) return v.optString("stringValue", "");
-        if (v.has("integerValue")) return v.optString("integerValue", "");
-        return "";
-    }
-
-    private static long lng(JSONObject f, String key) {
-        JSONObject v = f.optJSONObject(key);
-        if (v == null) return 0;
-        if (v.has("integerValue")) return Long.parseLong(v.optString("integerValue", "0"));
-        if (v.has("doubleValue")) return (long) v.optDouble("doubleValue", 0);
-        if (v.has("timestampValue")) {
-            try {
-                return java.sql.Timestamp.valueOf(v.getString("timestampValue").replace("T", " ").replace("Z", "")).getTime();
-            } catch (Exception e) { return 0; }
+    private static String extractError(String s) {
+        try {
+            String e = new JSONObject(s).optString("error", "");
+            if (e.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
+            if (e.contains("EMAIL_NOT_FOUND") || e.contains("INVALID_LOGIN_CREDENTIALS") || e.contains("INVALID_PASSWORD")) return "Неверный ник или пароль";
+            if (e.contains("PERMISSION_DENIED")) return "Доступ запрещён";
+            if (e.contains("WEAK_PASSWORD")) return "Пароль слишком короткий (минимум 6 символов)";
+            if (e.isEmpty()) return "Ошибка сети";
+            return e;
+        } catch (Exception ex) {
+            return "Ошибка сети";
         }
-        return 0;
-    }
-
-    private static String extractError(JSONObject j) {
-        try { return j.getJSONObject("error").getString("message"); }
-        catch (Exception e) { return "Ошибка сети"; }
     }
 }
