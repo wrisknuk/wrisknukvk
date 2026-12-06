@@ -1,12 +1,16 @@
+
 package com.wrisknuk.wkontakte;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ListView;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.drawerlayout.widget.DrawerLayout;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,19 +18,34 @@ public class DialogsActivity extends AppCompatActivity {
     private List<PikApi.ChatItem> chats = new ArrayList<>();
     private ListView lvDialogs;
     private EditText etSearchUser;
+    private DrawerLayout drawer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_dialogs);
 
+        drawer = findViewById(R.id.drawer);
         lvDialogs = findViewById(R.id.lvDialogs);
         etSearchUser = findViewById(R.id.etSearchUser);
 
         findViewById(R.id.btnRefresh).setOnClickListener(v -> load());
         findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
+        findViewById(R.id.btnMenu).setOnClickListener(v -> drawer.openDrawer(Gravity.START));
+
+        fillMenuHeader();
+        ListView menu = findViewById(R.id.menuList);
+        final String[] items = {"Диалоги", "Профиль", "Люди", "О нас"};
+        menu.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
+        menu.setOnItemClickListener((parent, view, position, id) -> {
+            drawer.closeDrawer(Gravity.START);
+            if (position == 1) startActivity(new Intent(this, ProfileActivity.class));
+            if (position == 2) startActivity(new Intent(this, RecommendActivity.class));
+            if (position == 3) startActivity(new Intent(this, AboutActivity.class));
+        });
 
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= chats.size()) return;
             PikApi.ChatItem item = chats.get(position);
             Intent i = new Intent(this, ChatActivity.class);
             i.putExtra("chatId", item.id);
@@ -37,8 +56,21 @@ public class DialogsActivity extends AppCompatActivity {
         load();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        fillMenuHeader();
+    }
+
+    private void fillMenuHeader() {
+        TextView tvMenuName = findViewById(R.id.menuName);
+        TextView tvMenuUser = findViewById(R.id.menuUser);
+        tvMenuName.setText(PikApi.myName == null || PikApi.myName.isEmpty() ? "Без имени" : PikApi.myName);
+        tvMenuUser.setText("@" + PikApi.myUsername);
+    }
+
     private void startNewChat() {
-        final String target = etSearchUser.getText().toString().trim();
+        final String target = etSearchUser.getText().toString().trim().replaceFirst("^@", "");
         if (target.isEmpty()) return;
         findViewById(R.id.btnStartChat).setEnabled(false);
         new Thread(() -> {
@@ -60,7 +92,7 @@ public class DialogsActivity extends AppCompatActivity {
                 etSearchUser.setText("");
                 Intent i = new Intent(this, ChatActivity.class);
                 i.putExtra("chatId", cid);
-                i.putExtra("chatTitle", "@" + target.replaceFirst("^@", ""));
+                i.putExtra("chatTitle", "@" + target);
                 startActivity(i);
             });
         }).start();
@@ -87,7 +119,7 @@ public class DialogsActivity extends AppCompatActivity {
                 for (PikApi.ChatItem c : chats) {
                     rows.add(c.title + (c.lastText.isEmpty() ? "" : "\n" + c.lastText));
                 }
-                if (rows.isEmpty()) rows.add("Диалогов пока нет. Введите юзернейм сверху и нажмите «Начать»");
+                if (rows.isEmpty()) rows.add("Диалогов пока нет. Найди человека через поиск или в разделе \u00abЛюди\u00bb");
                 lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
             });
         }).start();

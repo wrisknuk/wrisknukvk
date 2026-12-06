@@ -1,3 +1,4 @@
+
 package com.wrisknuk.wkontakte;
 
 import android.os.Bundle;
