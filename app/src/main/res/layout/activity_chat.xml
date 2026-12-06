@@ -1,18 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
-        android:orientation="horizontal" android:gravity="center_vertical" android:background="#5A7BBF">
-        <Button android:id="@+id/btnBack" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Назад"/>
-        <TextView android:id="@+id/tvChatTitle" android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:textColor="#FFFFFF" android:textSize="18sp" android:paddingStart="8dp"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFEBEDF0" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:background="#FF5181B8" android:gravity="center_vertical" android:paddingLeft="8dp" android:paddingRight="12dp">
+        <Button android:id="@+id/btnBack" android:layout_width="wrap_content" android:layout_height="40dp" android:background="#FF3E699A" android:text="в†ђ" android:textColor="#FFFFFFFF" android:textSize="16sp" />
+        <TextView android:id="@+id/tvChatTitle" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginLeft="12dp" android:layout_weight="1" android:text="Р”РёР°Р»РѕРі" android:textColor="#FFFFFFFF" android:textSize="18sp" android:textStyle="bold" />
+        <Button android:id="@+id/btnReloadChat" android:layout_width="44dp" android:layout_height="40dp" android:background="#FF3E699A" android:text="в†»" android:textColor="#FFFFFFFF" android:textSize="16sp" />
     </LinearLayout>
-    <ListView android:id="@+id/lvMessages" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:padding="6dp">
-        <EditText android:id="@+id/etMessage" android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:hint="Сообщение"/>
-        <Button android:id="@+id/btnSend" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Отправить"/>
+    <ListView android:id="@+id/lvMessages" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp" android:paddingTop="4dp" />
+    <TextView android:id="@+id/tvChatPhotoState" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingLeft="12dp" android:paddingBottom="4dp" android:text="Р¤РѕС‚Рѕ РіРѕС‚РѕРІРѕ Рє РѕС‚РїСЂР°РІРєРµ" android:textColor="#FF4B7B3F" android:textSize="13sp" android:visibility="gone" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#FFFFFFFF" android:gravity="center_vertical" android:orientation="horizontal" android:padding="6dp">
+        <EditText android:id="@+id/etMessage" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#FFF2F3F5" android:hint="РЎРѕРѕР±С‰РµРЅРёРµ..." android:inputType="textMultiLine" android:maxLines="4" android:padding="10dp" android:textColor="#FF000000" android:textSize="15sp" />
+        <Button android:id="@+id/btnAttachChat" android:layout_width="44dp" android:layout_height="40dp" android:layout_marginLeft="6dp" android:background="#FFE5EBF1" android:text="рџ“·" />
+        <Button android:id="@+id/btnSend" android:layout_width="wrap_content" android:layout_height="40dp" android:layout_marginLeft="6dp" android:background="#FF5181B8" android:text="РћС‚РїСЂР°РІРёС‚СЊ" android:textAllCaps="false" android:textColor="#FFFFFFFF" />
     </LinearLayout>
 </LinearLayout>

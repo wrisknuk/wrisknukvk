@@ -1,19 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:gravity="center" android:padding="24dp">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="WkoNtakte" android:textSize="28sp" android:textStyle="bold" android:paddingBottom="20dp"/>
-    <EditText android:id="@+id/etUsername" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="Юзернейм" android:inputType="text"/>
-    <EditText android:id="@+id/etPassword" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="Пароль" android:inputType="textPassword"/>
-    <Button android:id="@+id/btnLogin" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Войти" android:layout_marginTop="12dp"/>
-    <Button android:id="@+id/btnRegister" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Зарегистрироваться"/>
-    <ProgressBar android:id="@+id/progressBar" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="center" android:visibility="gone"/>
-    <TextView android:id="@+id/tvError" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="#D32F2F" android:visibility="gone" android:paddingTop="10dp"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFEBEDF0" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:background="#FF5181B8" android:gravity="center_vertical" android:paddingLeft="16dp" android:paddingRight="16dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="WkoNtakte" android:textColor="#FFFFFFFF" android:textSize="20sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="16dp" android:background="#FFFFFFFF" android:orientation="vertical" android:padding="16dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="Р’С…РѕРґ РІ СЃРµС‚СЊ Pik" android:textColor="#FF2C2D2E" android:textSize="16sp" android:textStyle="bold" />
+        <EditText android:id="@+id/etUser" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="10dp" android:background="#FFF2F3F5" android:hint="Р®Р·РµСЂРЅРµР№Рј (Р±РµР· @)" android:inputType="textNoSuggestions" android:paddingLeft="12dp" android:paddingRight="12dp" android:textColor="#FF000000" android:textSize="15sp" />
+        <EditText android:id="@+id/etName" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="10dp" android:background="#FFF2F3F5" android:hint="РРјСЏ (С‚РѕР»СЊРєРѕ РґР»СЏ СЂРµРіРёСЃС‚СЂР°С†РёРё)" android:inputType="text" android:paddingLeft="12dp" android:paddingRight="12dp" android:textColor="#FF000000" android:textSize="15sp" />
+        <EditText android:id="@+id/etPass" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="14dp" android:background="#FFF2F3F5" android:hint="РџР°СЂРѕР»СЊ (РјРёРЅРёРјСѓРј 6 СЃРёРјРІРѕР»РѕРІ)" android:inputType="textPassword" android:paddingLeft="12dp" android:paddingRight="12dp" android:textColor="#FF000000" android:textSize="15sp" />
+        <Button android:id="@+id/btnLogin" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="8dp" android:background="#FF5181B8" android:text="Р’РѕР№С‚Рё" android:textAllCaps="false" android:textColor="#FFFFFFFF" android:textSize="15sp" android:textStyle="bold" />
+        <Button android:id="@+id/btnReg" android:layout_width="match_parent" android:layout_height="40dp" android:background="#FFE5EBF1" android:text="Р—Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°С‚СЊСЃСЏ" android:textAllCaps="false" android:textColor="#FF5181B8" android:textSize="14sp" />
+        <TextView android:id="@+id/tvErr" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textColor="#FFE64646" android:textSize="13sp" />
+    </LinearLayout>
 </LinearLayout>
