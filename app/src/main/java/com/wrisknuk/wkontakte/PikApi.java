@@ -77,6 +77,16 @@ public class PikApi {
         public String targetChatId = "";
     }
 
+    public static class ChannelItem {
+        public String id = "";
+        public String name = "";
+        public String about = "";
+        public String adminId = "";
+        public String adminName = "";
+        public long createdAt = 0;
+        public boolean mine = false;
+    }
+
     private static final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -323,6 +333,85 @@ public class PikApi {
         p.createdAt = f.optLong("createdAt");
         p.time = p.createdAt;
         return p;
+    }
+
+    // ===================== КАНАЛЫ =====================
+
+    public static String createChannel(String name, String about) throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject resp = writeJson("POST", "/channels", new JSONObject()
+                .put("name", name)
+                .put("about", about == null ? "" : about)
+                .put("adminId", myUid)
+                .put("createdAt", now));
+        String id = resp.optString("name", "");
+        if (!id.isEmpty()) writeJson("PATCH", "/userChannels/" + myUid, new JSONObject().put(id, true));
+        return id;
+    }
+
+    public static void publishChannelPost(String channelId, String text, String image) throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject fields = new JSONObject()
+                .put("authorId", myUid)
+                .put("authorName", myName)
+                .put("text", text == null ? "" : text)
+                .put("createdAt", now)
+                .put("channelId", channelId);
+        if (image != null && !image.isEmpty()) fields.put("image", image);
+        JSONObject resp = writeJson("POST", "/channelPosts/" + channelId, fields);
+        String id = resp.optString("name", "");
+        if (!id.isEmpty()) writeJson("PUT", "/posts/" + id, fields);
+    }
+
+    public static List<ChannelItem> loadChannels() throws Exception {
+        JSONObject obj = jsonGet("/channels");
+        List<ChannelItem> out = new ArrayList<>();
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            JSONObject f = obj.getJSONObject(id);
+            ChannelItem c = new ChannelItem();
+            c.id = id;
+            c.name = f.optString("name", "");
+            c.about = f.optString("about", "");
+            c.adminId = f.optString("adminId", "");
+            c.adminName = cachedName(c.adminId);
+            c.createdAt = f.optLong("createdAt");
+            c.mine = c.adminId.equals(myUid);
+            out.add(c);
+        }
+        Collections.sort(out, (a, b) -> Long.compare(a.createdAt, b.createdAt));
+        return out;
+    }
+
+    public static List<PostItem> loadChannelPosts(String channelId) throws Exception {
+        JSONObject obj = jsonGet("/channelPosts/" + channelId);
+        List<String> ids = new ArrayList<>();
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) ids.add(it.next());
+        Collections.sort(ids, Collections.reverseOrder());
+        List<PostItem> out = new ArrayList<>();
+        for (String id : ids) {
+            JSONObject f = obj.getJSONObject(id);
+            PostItem p = new PostItem();
+            p.id = id;
+            p.authorId = f.optString("authorId", "");
+            p.authorName = f.optString("authorName", "");
+            if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
+            p.authorTitle = p.authorName;
+            p.text = f.optString("text", "");
+            p.image = f.optString("image", "");
+            p.createdAt = f.optLong("createdAt");
+            p.isChannel = true;
+            p.targetChatId = channelId;
+            out.add(p);
+        }
+        return out;
+    }
+
+    public static void deleteChannelPost(String channelId, String postId) throws Exception {
+        writeJson("PATCH", "/posts", new JSONObject().put(postId, JSONObject.NULL));
+        writeJson("PATCH", "/channelPosts/" + channelId, new JSONObject().put(postId, JSONObject.NULL));
     }
 
     // ===================== КАРТИНКИ =====================
