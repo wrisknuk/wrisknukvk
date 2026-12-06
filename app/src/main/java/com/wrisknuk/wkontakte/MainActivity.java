@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -36,6 +37,7 @@ public class MainActivity extends AppCompatActivity {
     private String currentChannelId = null;
     private String currentChannelName = null;
     private boolean inChannelView = false;
+    private boolean currentSubscribed = false;
     private String currentSection = "messages";
     private String prevSection = "messages";
 
@@ -90,6 +92,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
+        findViewById(R.id.btnSubscribe).setOnClickListener(v -> toggleSubscribe());
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
 
@@ -199,6 +202,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setVisibility(View.VISIBLE);
         findViewById(R.id.btnChannelBack).setVisibility(View.GONE);
         findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        findViewById(R.id.btnSubscribe).setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvChannelsCaption)).setText("Каналы сети");
         loadChannels();
     }
@@ -213,6 +217,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
         findViewById(R.id.btnChannelBack).setVisibility(View.VISIBLE);
         findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        findViewById(R.id.btnSubscribe).setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvChannelsCaption)).setText(n);
         new Thread(() -> {
             try {
@@ -220,16 +225,42 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (!channelId.equals(currentChannelId)) return;
                     currentChannelName = c.name;
+                    currentSubscribed = c.subscribed;
                     String nm = c.name.isEmpty() ? n : c.name;
                     tvTopTitle.setText(nm);
                     ((TextView) findViewById(R.id.tvChannelsCaption)).setText(nm);
                     findViewById(R.id.btnChannelPost).setVisibility(c.mine ? View.VISIBLE : View.GONE);
+                    View sb = findViewById(R.id.btnSubscribe);
+                    if (c.mine) {
+                        sb.setVisibility(View.GONE);
+                    } else {
+                        sb.setVisibility(View.VISIBLE);
+                        ((Button) sb).setText(c.subscribed ? "✓ Вы подписаны" : "Подписаться");
+                    }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
         loadChannelPosts();
+    }
+
+    private void toggleSubscribe() {
+        if (currentChannelId == null) return;
+        final String ch = currentChannelId;
+        final boolean unsub = currentSubscribed;
+        new Thread(() -> {
+            try {
+                if (unsub) PikApi.unsubscribeChannel(ch); else PikApi.subscribeChannel(ch);
+                runOnUiThread(() -> {
+                    currentSubscribed = !unsub;
+                    ((Button) findViewById(R.id.btnSubscribe)).setText(currentSubscribed ? "✓ Вы подписаны" : "Подписаться");
+                    Toast.makeText(this, currentSubscribed ? "Вы подписались" : "Вы отписались", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private void loadChannels() {
@@ -239,7 +270,9 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     List<String> rows = new ArrayList<>();
                     for (PikApi.ChannelItem c : channels) {
-                        String sub = c.about.isEmpty() ? (c.mine ? "Ваш канал" : "Канал") : c.about;
+                        String sub = c.about.isEmpty() ? "" : c.about + " · ";
+                        sub += "подписчиков: " + c.subscribers;
+                        if (c.mine) sub += " · ваш канал";
                         rows.add(c.name + "\n" + sub);
                     }
                     lvChannels.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
