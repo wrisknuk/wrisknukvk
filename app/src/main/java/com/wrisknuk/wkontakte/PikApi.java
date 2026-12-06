@@ -38,8 +38,8 @@ public class PikApi {
     public static OkHttpClient getClient() {
         if (client == null) {
             client = new OkHttpClient.Builder()
-                    .connectTimeout(20, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
+                    .connectTimeout(60, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
                     .writeTimeout(40, TimeUnit.SECONDS)
                     .build();
         }
@@ -61,19 +61,31 @@ public class PikApi {
     }
 
     public static void register(String email, String password, String name, String username) throws Exception {
+        if (email == null || !email.contains("@")) throw new Exception("Неверный формат логина");
+        if (password == null || password.length() < 6) throw new Exception("Пароль слишком короткий: минимум 6 символов");
         JSONObject body = new JSONObject()
                 .put("email", email)
                 .put("password", password)
                 .put("returnSecureToken", true);
-        JSONObject out = postIdentity("signUp", body);
-        applyAuth(out);
+        try {
+            JSONObject out = postIdentity("signUp", body);
+            applyAuth(out);
+        } catch (Exception e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("уже существует")) {
+                // аккаунт уже создан прошлой попыткой — входим под тем же паролем и дозаписываем профиль
+                signInOnly(email, password);
+            } else {
+                throw e;
+            }
+        }
 
         JSONObject userFields = new JSONObject();
         userFields.put("username", strVal(username));
         userFields.put("name", strVal(name));
         userFields.put("avatar", nullVal());
         userFields.put("status", strVal(""));
-        userFields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+        userFields.put("createdAt", tsVal());
         Request req = new Request.Builder()
                 .url(FIRESTORE_BASE + "/users/" + myUid)
                 .addHeader("Authorization", "Bearer " + idToken)
@@ -83,6 +95,11 @@ public class PikApi {
             if (!r.isSuccessful()) throw new Exception("Не удалось создать профиль: " + r.code());
         }
 
+        JSONObject existingUn = getDocumentFields("usernames/" + username);
+        if (existingUn != null) {
+            String owner = fieldStr(existingUn, "uid");
+            if (!owner.isEmpty() && !owner.equals(myUid)) throw new Exception("Юзернейм занят другим аккаунтом");
+        }
         JSONObject unFields = new JSONObject();
         unFields.put("uid", strVal(myUid));
         unFields.put("type", strVal("user"));
@@ -109,7 +126,7 @@ public class PikApi {
             if (!r.isSuccessful()) {
                 String msg = "Ошибка авторизации (" + r.code() + ")";
                 try { msg = new JSONObject(s).getJSONObject("error").getString("message"); } catch (Exception ignored) {}
-                throw new Exception(msg);
+                throw new Exception(human(msg));
             }
             return new JSONObject(s);
         }
@@ -143,6 +160,46 @@ public class PikApi {
 
     // ---------- Профиль ----------
 
+
+    // Метка времени в формате Firestore (serverValue тут не работает — отсюда была ошибка 400)
+    public static JSONObject tsVal() {
+        return new JSONObject().put("timestampValue", isoNow());
+    }
+
+    // Как в веб-клиенте: у зарегистрированных через веб аккаунтов настоящий email лежит в usernames
+    public static String getUsernameEmail(String username) {
+        try {
+            JSONObject f = getDocumentFields("usernames/" + username);
+            if (f == null) return null;
+            String email = fieldStr(f, "email");
+            return email.isEmpty() ? null : email;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String human(String msg) {
+        if (msg == null) return "Ошибка авторизации";
+        if (msg.contains("EMAIL_NOT_FOUND") || msg.contains("INVALID_LOGIN_CREDENTIALS"))
+            return "Аккаунт не найден или пароль неверный. Если аккаунта ещё нет — создайте его ниже";
+        if (msg.contains("INVALID_PASSWORD")) return "Неверный пароль";
+        if (msg.contains("EMAIL_EXISTS")) return "Аккаунт уже существует — попробуйте войти";
+        if (msg.contains("INVALID_EMAIL") || msg.contains("EMAIL_INVALID")) return "Неверный формат логина";
+        if (msg.contains("WEAK_PASSWORD")) return "Пароль слишком короткий: минимум 6 символов";
+        if (msg.contains("TOO_MANY_ATTEMPTS")) return "Слишком много попыток, подождите 30-60 минут";
+        if (msg.contains("OPERATION_NOT_ALLOWED")) return "Вход по паролю отключён в настройках проекта";
+        return msg;
+    }
+
+    // Вход без загрузки профиля (для дозаписи после прерванной регистрации)
+    private static void signInOnly(String email, String password) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("email", email)
+                .put("password", password)
+                .put("returnSecureToken", true);
+        applyAuth(postIdentity("signInWithPassword", body));
+    }
+
     public static void loadMe() throws Exception {
         JSONObject f = getDocumentFields("users/" + myUid);
         if (f == null) throw new Exception("Профиль не найден");
@@ -162,11 +219,9 @@ public class PikApi {
 
     public static JSONObject getDocumentFields(String path) {
         try {
-            Request req = new Request.Builder()
-                    .url(FIRESTORE_BASE + "/" + path)
-                    .addHeader("Authorization", "Bearer " + idToken)
-                    .get()
-                    .build();
+            Request.Builder rb = new Request.Builder().url(FIRESTORE_BASE + "/" + path);
+            if (idToken != null && !idToken.isEmpty()) rb.addHeader("Authorization", "Bearer " + idToken);
+            Request req = rb.get().build();
             try (Response r = getClient().newCall(req).execute()) {
                 if (!r.isSuccessful() || r.body() == null) return null;
                 return new JSONObject(r.body().string()).optJSONObject("fields");
@@ -277,8 +332,8 @@ public class PikApi {
             members.put(strVal(myUid)).put(strVal(uid));
             fields.put("members", new JSONObject().put("arrayValue", new JSONObject().put("values", members)));
             fields.put("lastMessage", nullVal());
-            fields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
-            fields.put("updatedAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+            fields.put("createdAt", tsVal());
+            fields.put("updatedAt", tsVal());
             Request req = new Request.Builder()
                     .url(FIRESTORE_BASE + "/chats/" + chatId)
                     .addHeader("Authorization", "Bearer " + idToken)
@@ -300,7 +355,7 @@ public class PikApi {
         JSONObject fields = new JSONObject();
         fields.put("sender", strVal(myUid));
         fields.put("text", strVal(text.trim()));
-        fields.put("createdAt", new JSONObject().put("serverValue", "REQUEST_TIME"));
+        fields.put("createdAt", tsVal());
         Request req = new Request.Builder()
                 .url(FIRESTORE_BASE + "/chats/" + chatId + "/messages")
                 .addHeader("Authorization", "Bearer " + idToken)
@@ -313,7 +368,7 @@ public class PikApi {
         JSONObject upd = new JSONObject();
         upd.put("fields", new JSONObject()
                 .put("lastMessage", strVal(text.trim()))
-                .put("updatedAt", new JSONObject().put("serverValue", "REQUEST_TIME")));
+                .put("updatedAt", tsVal()));
         req = new Request.Builder()
                 .url(FIRESTORE_BASE + "/chats/" + chatId
                         + "?updateMask.fieldPaths=lastMessage&updateMask.fieldPaths=updatedAt")

@@ -11,7 +11,7 @@ import java.util.List;
 
 public class LoginActivity extends AppCompatActivity {
 
-    // Служебный домен для регистрации по юзернейму (Firebase требует email-формат).
+    // Служебный домен для регистрации по юзернейму (Firebase требует email-формат)
     private static final String LOGIN_DOMAIN = "@pik.local";
 
     @Override
@@ -19,7 +19,7 @@ public class LoginActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_login);
 
-        // etEmail — это поле входа: можно юзернейм, можно тот же адрес, что был в первой версии
+        // Поле входа принимает и юзернейм, и адрес с @ (как в первой версии)
         EditText etUser = findViewById(R.id.etEmail);
         EditText etPass = findViewById(R.id.etPass);
         EditText etName = findViewById(R.id.etName);
@@ -31,18 +31,21 @@ public class LoginActivity extends AppCompatActivity {
             final String un = raw.replaceFirst("^@", "").toLowerCase();
             final String pass = etPass.getText().toString();
             if (un.isEmpty()) { tvErr.setText("Введите юзернейм"); return; }
-
-            // Варианты идентификатора: как ввели, и юзернейм со служебным доменом
-            List<String> candidates = new ArrayList<>();
-            if (raw.contains("@")) {
-                candidates.add(raw);                 // как в первой версии — шлём как есть
-                candidates.add(un + LOGIN_DOMAIN);   // запасной вариант
-            } else {
-                candidates.add(un + LOGIN_DOMAIN);   // новая схема регистрации
-                candidates.add(raw);                 // на случай старой учётки
-            }
+            if (pass.isEmpty()) { tvErr.setText("Введите пароль"); return; }
+            tvErr.setText("");
 
             new Thread(() -> {
+                // Кандидаты идентификатора. Вариант без @ никогда не отправляем —
+                // Firebase отбивает его как INVALID_EMAIL, это и была та "инвалид емаил"
+                List<String> candidates = new ArrayList<>();
+                if (raw.contains("@")) {
+                    candidates.add(raw);                  // как в первой версии — шлём как есть
+                } else {
+                    String webEmail = PikApi.getUsernameEmail(un); // как в веб-клиенте
+                    if (webEmail != null) candidates.add(webEmail);
+                    candidates.add(un + LOGIN_DOMAIN);
+                }
+
                 Exception last = null;
                 for (String cand : candidates) {
                     try {
@@ -52,13 +55,8 @@ public class LoginActivity extends AppCompatActivity {
                     } catch (Exception e) {
                         last = e;
                         String m = e.getMessage() == null ? "" : e.getMessage();
-                        // Не нашли аккаунт — пробуем следующий вариант
-                        if (m.contains("EMAIL_NOT_FOUND") || m.contains("INVALID_LOGIN_CREDENTIALS")
-                                || m.contains("INVALID_EMAIL") || m.contains("EMAIL_INVALID")) {
-                            continue;
-                        }
-                        // 429, таймаут, сеть — дальше не дёргаем, чтобы не кормить лимит
-                        break;
+                        if (m.startsWith("Аккаунт не найден")) continue; // пробуем следующий вариант
+                        break; // неверный пароль, лимит, сеть — дальше не дёргаем
                     }
                 }
                 final Exception err = last;
@@ -75,6 +73,8 @@ public class LoginActivity extends AppCompatActivity {
                 tvErr.setText("Юзернейм: 3–32 символа, латиница, цифры и _, с буквы");
                 return;
             }
+            if (pass.length() < 6) { tvErr.setText("Пароль — минимум 6 символов"); return; }
+            tvErr.setText("");
             new Thread(() -> {
                 try {
                     PikApi.register(un + LOGIN_DOMAIN, pass, name, un);
