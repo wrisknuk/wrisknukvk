@@ -25,16 +25,19 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_AVATAR_PHOTO = 102;
     private DrawerLayout drawer;
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState;
-    private ImageView ivDrawerAvatar, ivProfileAvatar;
-    private View viewProfile, viewMessages, viewRecs, viewChannels, viewAbout;
+    private TextView tvOtherName, tvOtherUser, tvOtherStatus;
+    private ImageView ivDrawerAvatar, ivProfileAvatar, ivOtherAvatar;
+    private View viewProfile, viewMessages, viewRecs, viewChannels, viewUserProfile, viewAbout;
     private List<PikApi.ChatItem> chats = new ArrayList<>();
     private List<PikApi.ChannelItem> channels = new ArrayList<>();
-    private ListView lvDialogs, lvWall, lvRecs, lvChannels;
+    private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
     private EditText etSearchUser, etStatus, etWallPost;
     private String pendingWallImage = null;
     private String currentChannelId = null;
     private String currentChannelName = null;
     private boolean inChannelView = false;
+    private String currentSection = "messages";
+    private String prevSection = "messages";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,15 +54,21 @@ public class MainActivity extends AppCompatActivity {
         viewMessages = findViewById(R.id.viewMessages);
         viewRecs = findViewById(R.id.viewRecs);
         viewChannels = findViewById(R.id.viewChannels);
+        viewUserProfile = findViewById(R.id.viewUserProfile);
         viewAbout = findViewById(R.id.viewAbout);
         lvDialogs = findViewById(R.id.lvDialogs);
         lvWall = findViewById(R.id.lvWall);
         lvRecs = findViewById(R.id.lvRecs);
         lvChannels = findViewById(R.id.lvChannels);
+        lvOtherWall = findViewById(R.id.lvOtherWall);
         etSearchUser = findViewById(R.id.etSearchUser);
         etStatus = findViewById(R.id.etStatus);
         etWallPost = findViewById(R.id.etWallPost);
         tvWallPhotoState = findViewById(R.id.tvWallPhotoState);
+        tvOtherName = findViewById(R.id.tvOtherName);
+        tvOtherUser = findViewById(R.id.tvOtherUser);
+        tvOtherStatus = findViewById(R.id.tvOtherStatus);
+        ivOtherAvatar = findViewById(R.id.ivOtherAvatar);
 
         findViewById(R.id.btnMenu).setOnClickListener(v -> {
             if (drawer != null) drawer.openDrawer(Gravity.LEFT);
@@ -82,6 +91,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
+        findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
 
         findViewById(R.id.btnSaveStatus).setOnClickListener(v -> {
             String st = etStatus.getText().toString().trim();
@@ -116,15 +126,7 @@ public class MainActivity extends AppCompatActivity {
 
         lvChannels.setOnItemClickListener((parent, view, position, id) -> {
             PikApi.ChannelItem c = channels.get(position);
-            currentChannelId = c.id;
-            currentChannelName = c.name;
-            inChannelView = true;
-            tvTopTitle.setText(c.name);
-            findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
-            findViewById(R.id.btnChannelBack).setVisibility(View.VISIBLE);
-            findViewById(R.id.btnChannelPost).setVisibility(c.mine ? View.VISIBLE : View.GONE);
-            ((TextView) findViewById(R.id.tvChannelsCaption)).setText(c.name);
-            loadChannelPosts();
+            openChannel(c.id, c.name);
         });
 
         updateHeaderInfo();
@@ -141,12 +143,18 @@ public class MainActivity extends AppCompatActivity {
         if (bmp != null) { ivDrawerAvatar.setImageBitmap(bmp); ivProfileAvatar.setImageBitmap(bmp); }
     }
 
-    private void showSection(String sec) {
+    private void showOnly(String sec) {
         viewProfile.setVisibility("profile".equals(sec) ? View.VISIBLE : View.GONE);
         viewMessages.setVisibility("messages".equals(sec) ? View.VISIBLE : View.GONE);
         viewRecs.setVisibility("recs".equals(sec) ? View.VISIBLE : View.GONE);
         viewChannels.setVisibility("channels".equals(sec) ? View.VISIBLE : View.GONE);
+        viewUserProfile.setVisibility("user".equals(sec) ? View.VISIBLE : View.GONE);
         viewAbout.setVisibility("about".equals(sec) ? View.VISIBLE : View.GONE);
+    }
+
+    private void showSection(String sec) {
+        currentSection = sec;
+        showOnly(sec);
         if ("profile".equals(sec)) { tvTopTitle.setText("Моя страница"); loadWall(); }
         else if ("messages".equals(sec)) { tvTopTitle.setText("Сообщения"); loadChats(); }
         else if ("recs".equals(sec)) { tvTopTitle.setText("Новости"); loadRecs(); }
@@ -154,15 +162,74 @@ public class MainActivity extends AppCompatActivity {
         else if ("about".equals(sec)) { tvTopTitle.setText("О нас"); }
     }
 
+    private void openOtherProfile(String uid) {
+        if (uid == null || uid.isEmpty()) return;
+        if (uid.equals(PikApi.myUid)) { showSection("profile"); return; }
+        prevSection = currentSection;
+        currentSection = "user";
+        showOnly("user");
+        tvTopTitle.setText("Профиль");
+        new Thread(() -> {
+            try {
+                final PikApi.UserInfoItem u = PikApi.loadUserInfo(uid);
+                final List<PikApi.PostItem> wall = PikApi.loadUserWall(uid);
+                runOnUiThread(() -> {
+                    if (!"user".equals(currentSection)) return;
+                    String n = u.name.isEmpty() ? "Профиль" : u.name;
+                    tvTopTitle.setText(n);
+                    tvOtherName.setText(n);
+                    tvOtherUser.setText("@" + u.username);
+                    tvOtherStatus.setText(u.status == null ? "" : u.status);
+                    Bitmap bmp = PikApi.decodeBase64Image(u.avatar);
+                    if (bmp != null) ivOtherAvatar.setImageBitmap(bmp); else ivOtherAvatar.setImageDrawable(null);
+                    lvOtherWall.setAdapter(new PostAdapter(wall));
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
     private void showChannelList() {
         inChannelView = false;
         currentChannelId = null;
+        currentSection = "channels";
+        showOnly("channels");
         tvTopTitle.setText("Каналы");
         findViewById(R.id.btnCreateChannel).setVisibility(View.VISIBLE);
         findViewById(R.id.btnChannelBack).setVisibility(View.GONE);
         findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvChannelsCaption)).setText("Каналы сети");
         loadChannels();
+    }
+
+    private void openChannel(final String channelId, final String fallbackName) {
+        inChannelView = true;
+        currentChannelId = channelId;
+        currentSection = "channels";
+        showOnly("channels");
+        String n = (fallbackName == null || fallbackName.isEmpty()) ? "Канал" : fallbackName;
+        tvTopTitle.setText(n);
+        findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
+        findViewById(R.id.btnChannelBack).setVisibility(View.VISIBLE);
+        findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        ((TextView) findViewById(R.id.tvChannelsCaption)).setText(n);
+        new Thread(() -> {
+            try {
+                final PikApi.ChannelItem c = PikApi.loadChannel(channelId);
+                runOnUiThread(() -> {
+                    if (!channelId.equals(currentChannelId)) return;
+                    currentChannelName = c.name;
+                    String nm = c.name.isEmpty() ? n : c.name;
+                    tvTopTitle.setText(nm);
+                    ((TextView) findViewById(R.id.tvChannelsCaption)).setText(nm);
+                    findViewById(R.id.btnChannelPost).setVisibility(c.mine ? View.VISIBLE : View.GONE);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+        loadChannelPosts();
     }
 
     private void loadChannels() {
@@ -239,7 +306,7 @@ public class MainActivity extends AppCompatActivity {
                     if (text.isEmpty()) return;
                     new Thread(() -> {
                         try {
-                            PikApi.publishChannelPost(ch, text, null);
+                            PikApi.publishChannelPost(ch, currentChannelName, text, null);
                             runOnUiThread(() -> { Toast.makeText(this, "Опубликовано", Toast.LENGTH_SHORT).show(); loadChannelPosts(); });
                         } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
                     }).start();
@@ -321,13 +388,20 @@ public class MainActivity extends AppCompatActivity {
         PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
-            PikApi.PostItem p = getItem(position);
+            final PikApi.PostItem p = getItem(position);
             LinearLayout card = new LinearLayout(MainActivity.this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackgroundColor(0xFFFFFFFF);
             card.setPadding(24, 20, 24, 20);
             TextView tvAuthor = new TextView(MainActivity.this);
             tvAuthor.setText(p.authorTitle); tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(15);
+            tvAuthor.setOnClickListener(v -> {
+                if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+                    openChannel(p.channelId, p.channelName == null ? "" : p.channelName);
+                } else if (p.authorId != null && !p.authorId.isEmpty()) {
+                    openOtherProfile(p.authorId);
+                }
+            });
             card.addView(tvAuthor);
             if (p.text != null && !p.text.isEmpty()) {
                 TextView tvBody = new TextView(MainActivity.this);
@@ -342,12 +416,8 @@ public class MainActivity extends AppCompatActivity {
                     card.addView(iv);
                 }
             }
-            if (p.isChannel && p.targetChatId != null && !p.targetChatId.isEmpty()) {
-                card.setOnClickListener(v -> {
-                    Intent i = new Intent(MainActivity.this, ChatActivity.class);
-                    i.putExtra("chatId", p.targetChatId); i.putExtra("chatTitle", p.authorTitle);
-                    startActivity(i);
-                });
+            if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+                card.setOnClickListener(v -> openChannel(p.channelId, p.channelName == null ? "" : p.channelName));
             }
             return card;
         }
