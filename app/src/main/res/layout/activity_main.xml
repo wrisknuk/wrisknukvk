@@ -40,13 +40,13 @@
         </LinearLayout>
         <LinearLayout android:id="@+id/viewRecs" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#FFFFFFFF" android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Каналы сети" android:textColor="#FF2C2D2E" android:textSize="15sp" android:textStyle="bold" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Новости" android:textColor="#FF2C2D2E" android:textSize="15sp" android:textStyle="bold" />
                 <Button android:id="@+id/btnRefreshRecs" android:layout_width="wrap_content" android:layout_height="38dp" android:background="#FFE5EBF1" android:text="↻" android:textColor="#FF5181B8" />
             </LinearLayout>
             <ListView android:id="@+id/lvRecs" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp" android:background="#FFFFFFFF" android:divider="#FFE1E3E6" android:dividerHeight="1dp" />
         </LinearLayout>
         <ScrollView android:id="@+id/viewAbout" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:text="WkoNtakte — клиент Pik для Android 4.4.\n\nВозможности: личные диалоги, своя стена с записями и фото, каналы в рекомендациях, статус и аватар в профиле.\n\nРаботает поверх API Firebase проекта massage-6bf45." android:textColor="#FF2C2D2E" android:textSize="15sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:text="WkoNtakt — соц. сеть от WriskNuk Corporatiaons с дизайном ВК2016 (взяты нароботки от Mihail после закрытия PIK).\n\nВозможности: личные диалоги, своя стена с записями и фото, новости, статус и аватар в профиле.\n\nРаботает поверх API Firebase проекта massage-6bf45." android:textColor="#FF2C2D2E" android:textSize="15sp" />
         </ScrollView>
     </LinearLayout>
     <LinearLayout android:layout_width="260dp" android:layout_height="match_parent" android:layout_gravity="left" android:background="#FFFFFFFF" android:orientation="vertical">
@@ -57,7 +57,7 @@
         </LinearLayout>
         <Button android:id="@+id/navMessages" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Сообщения" android:textAllCaps="false" android:textColor="#FF2C2D2E" />
         <Button android:id="@+id/navProfile" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Моя страница" android:textAllCaps="false" android:textColor="#FF2C2D2E" />
-        <Button android:id="@+id/navRecs" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Рекомендации" android:textAllCaps="false" android:textColor="#FF2C2D2E" />
+        <Button android:id="@+id/navRecs" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Новости" android:textAllCaps="false" android:textColor="#FF2C2D2E" />
         <Button android:id="@+id/navAbout" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="О нас" android:textAllCaps="false" android:textColor="#FF2C2D2E" />
         <Button android:id="@+id/navLogout" android:layout_width="match_parent" android:layout_height="46dp" android:background="#FFFFFFFF" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Выйти" android:textAllCaps="false" android:textColor="#FFE64646" />
     </LinearLayout>
