@@ -1,7 +1,9 @@
+
 package com.wrisknuk.wkontakte;
 
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -10,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class WallActivity extends AppCompatActivity {
+    private String wallId;
+    private List<PikExtra.PostInfo> posts = new ArrayList<>();
     private ListView lvWall;
 
     @Override
@@ -17,34 +21,65 @@ public class WallActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_wall);
 
-        boolean myWall = "my".equals(getIntent().getStringExtra("mode"));
+        wallId = getIntent().getStringExtra("wallId");
+        String title = getIntent().getStringExtra("title");
+        ((TextView) findViewById(R.id.tvWallTitle)).setText(title == null ? "Стена" : title);
+
         lvWall = findViewById(R.id.lvWall);
-
-        ((TextView) findViewById(R.id.tvWallTitle)).setText(myWall ? "Моя стена" : "Рекомендации");
-
-        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnReloadWall).setOnClickListener(v -> load());
-
+        findViewById(R.id.btnWallBack).setOnClickListener(v -> finish());
+        findViewById(R.id.btnWallRefresh).setOnClickListener(v -> load());
+        findViewById(R.id.btnWallPost).setOnClickListener(v -> send());
         load();
+    }
+
+    private void send() {
+        final String text = ((EditText) findViewById(R.id.etWallPost)).getText().toString().trim();
+        if (text.isEmpty()) return;
+        findViewById(R.id.btnWallPost).setEnabled(false);
+        new Thread(() -> {
+            Exception err = null;
+            try {
+                PikExtra.postToWall(wallId, text);
+                runOnUiThread(() -> ((EditText) findViewById(R.id.etWallPost)).setText(""));
+            } catch (Exception e) {
+                err = e;
+            }
+            final Exception e2 = err;
+            runOnUiThread(() -> {
+                findViewById(R.id.btnWallPost).setEnabled(true);
+                if (e2 != null) {
+                    Toast.makeText(this, e2.getMessage(), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                load();
+            });
+        }).start();
     }
 
     private void load() {
         new Thread(() -> {
+            Exception err = null;
+            List<PikExtra.PostInfo> fresh = new ArrayList<>();
             try {
-                boolean myWall = "my".equals(getIntent().getStringExtra("mode"));
-                final List<WallApi.WallPost> posts = myWall ? WallApi.loadMyWall() : WallApi.loadRecommendations();
-                runOnUiThread(() -> {
-                    if (posts.isEmpty()) {
-                        List<String> empty = new ArrayList<>();
-                        empty.add("Пока пусто");
-                        lvWall.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, empty));
-                    } else {
-                        lvWall.setAdapter(new WallAdapter(posts));
-                    }
-                });
+                fresh = PikExtra.loadWall(wallId, 50);
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                err = e;
             }
+            final Exception e2 = err;
+            final List<PikExtra.PostInfo> toShow = fresh;
+            runOnUiThread(() -> {
+                if (e2 != null) {
+                    Toast.makeText(this, "Не удалось загрузить стену: " + e2.getMessage(), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                posts = toShow;
+                List<String> rows = new ArrayList<>();
+                for (PikExtra.PostInfo p : posts) {
+                    rows.add(p.author + "\n" + p.text);
+                }
+                if (rows.isEmpty()) rows.add("Пока пусто. Напишите первую запись внизу!");
+                lvWall.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
+            });
         }).start();
     }
 }

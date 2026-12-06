@@ -35,13 +35,20 @@ public class DialogsActivity extends AppCompatActivity {
 
         fillMenuHeader();
         ListView menu = findViewById(R.id.menuList);
-        final String[] items = {"Диалоги", "Профиль", "Люди", "О нас"};
+        final String[] items = {"Диалоги", "Профиль", "Моя стена", "Люди", "Каналы", "О нас"};
         menu.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
         menu.setOnItemClickListener((parent, view, position, id) -> {
             drawer.closeDrawer(Gravity.START);
             if (position == 1) startActivity(new Intent(this, ProfileActivity.class));
-            if (position == 2) startActivity(new Intent(this, RecommendActivity.class));
-            if (position == 3) startActivity(new Intent(this, AboutActivity.class));
+            if (position == 2) {
+                Intent i = new Intent(this, WallActivity.class);
+                i.putExtra("wallId", PikExtra.wallIdForUser(PikApi.myUid));
+                i.putExtra("title", "Моя стена");
+                startActivity(i);
+            }
+            if (position == 3) startActivity(new Intent(this, RecommendActivity.class));
+            if (position == 4) startActivity(new Intent(this, ChannelsActivity.class));
+            if (position == 5) startActivity(new Intent(this, AboutActivity.class));
         });
 
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
@@ -103,7 +110,7 @@ public class DialogsActivity extends AppCompatActivity {
             Exception err = null;
             List<PikApi.ChatItem> fresh = new ArrayList<>();
             try {
-                fresh = PikApi.loadChats();
+                fresh = PikExtra.loadChatsStrict();
             } catch (Exception e) {
                 err = e;
             }
@@ -119,7 +126,7 @@ public class DialogsActivity extends AppCompatActivity {
                 for (PikApi.ChatItem c : chats) {
                     rows.add(c.title + (c.lastText.isEmpty() ? "" : "\n" + c.lastText));
                 }
-                if (rows.isEmpty()) rows.add("Диалогов пока нет. Найди человека через поиск или в разделе \u00abЛюди\u00bb");
+                if (rows.isEmpty()) rows.add("Диалогов пока нет. Введите юзернейм сверху и нажмите «Начать», или загляните в «Люди» и «Каналы»");
                 lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
             });
         }).start();
