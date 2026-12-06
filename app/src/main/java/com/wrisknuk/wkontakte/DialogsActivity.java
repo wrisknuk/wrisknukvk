@@ -42,15 +42,15 @@ public class DialogsActivity extends AppCompatActivity {
         if (target.isEmpty()) return;
         findViewById(R.id.btnStartChat).setEnabled(false);
         new Thread(() -> {
+            String chatId = null;
             Exception err = null;
-            final String chatId;
             try {
                 chatId = PikApi.startDirectChatByUsername(target);
             } catch (Exception e) {
                 err = e;
-                chatId = null;
             }
             final Exception e2 = err;
+            final String cid = chatId;
             runOnUiThread(() -> {
                 findViewById(R.id.btnStartChat).setEnabled(true);
                 if (e2 != null) {
@@ -59,7 +59,7 @@ public class DialogsActivity extends AppCompatActivity {
                 }
                 etSearchUser.setText("");
                 Intent i = new Intent(this, ChatActivity.class);
-                i.putExtra("chatId", chatId);
+                i.putExtra("chatId", cid);
                 i.putExtra("chatTitle", "@" + target.replaceFirst("^@", ""));
                 startActivity(i);
             });
@@ -87,7 +87,7 @@ public class DialogsActivity extends AppCompatActivity {
                 for (PikApi.ChatItem c : chats) {
                     rows.add(c.title + (c.lastText.isEmpty() ? "" : "\n" + c.lastText));
                 }
-                if (rows.isEmpty()) rows.add("Диалогов пока нет. Введите юзернейм сверху и нажмите \u00abНачать\u00bb");
+                if (rows.isEmpty()) rows.add("Диалогов пока нет. Введите юзернейм сверху и нажмите «Начать»");
                 lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
             });
         }).start();
