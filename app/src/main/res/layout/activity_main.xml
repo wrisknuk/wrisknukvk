@@ -55,6 +55,18 @@
             </LinearLayout>
             <ListView android:id="@+id/lvChannels" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp" android:background="#FFFFFFFF" android:divider="#FFE1E3E6" android:dividerHeight="1dp" />
         </LinearLayout>
+        <LinearLayout android:id="@+id/viewUserProfile" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:background="#FFFFFFFF" android:gravity="center_vertical" android:orientation="horizontal" android:padding="12dp">
+                <ImageView android:id="@+id/ivOtherAvatar" android:layout_width="64dp" android:layout_height="64dp" android:background="#FFE5EBF1" android:scaleType="centerCrop" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginLeft="12dp" android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/tvOtherName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Имя" android:textColor="#FF000000" android:textSize="18sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/tvOtherUser" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@username" android:textColor="#FF5181B8" android:textSize="14sp" />
+                    <TextView android:id="@+id/tvOtherStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FF656565" android:textSize="13sp" />
+                </LinearLayout>
+                <Button android:id="@+id/btnOtherBack" android:layout_width="wrap_content" android:layout_height="38dp" android:background="#FFE5EBF1" android:text="←" android:textAllCaps="false" android:textColor="#FF5181B8" />
+            </LinearLayout>
+            <ListView android:id="@+id/lvOtherWall" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp" android:background="#FFFFFFFF" android:divider="#FFE1E3E6" android:dividerHeight="1dp" />
+        </LinearLayout>
         <ScrollView android:id="@+id/viewAbout" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:text="WkoNtakt — соц. сеть от WriskNuk Corporatiaons с дизайном ВК2016 (взяты нароботки от Mihail после закрытия PIK).\n\nВозможности: личные диалоги, своя стена с записями и фото, новости и каналы, статус и аватар в профиле.\n\nРаботает поверх API Firebase проекта massage-6bf45." android:textColor="#FF2C2D2E" android:textSize="15sp" />
         </ScrollView>
