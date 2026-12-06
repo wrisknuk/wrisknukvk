@@ -1,59 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.drawerlayout.widget.DrawerLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/drawer_layout"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
     <LinearLayout
-        android:orientation="vertical"
+        android:orientation="horizontal"
+        android:padding="8dp"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="wrap_content">
 
-        <LinearLayout
-            android:orientation="horizontal"
-            android:padding="8dp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+        <EditText
+            android:id="@+id/etSearchUser"
+            android:hint="Юзернейм собеседника"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"/>
 
-            <Button
-                android:id="@+id/btnMenu"
-                android:text="&#9776;"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"/>
+        <Button
+            android:id="@+id/btnStartChat"
+            android:text="Начать"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
 
-            <EditText
-                android:id="@+id/etSearchUser"
-                android:hint="Юзернейм"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="wrap_content"/>
-
-            <Button
-                android:id="@+id/btnStartChat"
-                android:text="Начать"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"/>
-
-            <Button
-                android:id="@+id/btnRefresh"
-                android:text="Обновить"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"/>
-        </LinearLayout>
-
-        <ListView
-            android:id="@+id/lvDialogs"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"/>
+        <Button
+            android:id="@+id/btnRefresh"
+            android:text="Обновить"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
     </LinearLayout>
 
-    <com.google.android.material.navigation.NavigationView
-        android:id="@+id/nav_view"
-        android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_gravity="start"
-        app:menu="@menu/drawer_menu"
-        app:headerLayout="@layout/nav_header"/>
-</androidx.drawerlayout.widget.DrawerLayout>
+    <ListView
+        android:id="@+id/lvDialogs"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"/>
+</LinearLayout>
