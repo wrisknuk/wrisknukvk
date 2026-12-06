@@ -1,4 +1,5 @@
 package com.wrisknuk.wkontakte;
+
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -17,192 +18,217 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.drawerlayout.widget.DrawerLayout;
 import java.util.ArrayList;
 import java.util.List;
+
 public class MainActivity extends AppCompatActivity {
-private static final int REQ_WALL_PHOTO = 101;
-private static final int REQ_AVATAR_PHOTO = 102;
-private DrawerLayout drawer;
-private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState;
-private ImageView ivDrawerAvatar, ivProfileAvatar;
-private View viewProfile, viewMessages, viewRecs, viewAbout;
-private List<PikApi.ChatItem> chats = new ArrayList<>();
-private ListView lvDialogs, lvWall, lvRecs;
-private EditText etSearchUser, etStatus, etWallPost;
-private String pendingWallImage = null;
-@Override
-protected void onCreate(Bundle savedInstanceState) {
-super.onCreate(savedInstanceState);
-setContentView(R.layout.activity_main);
-drawer = findViewById(R.id.drawerLayout);
-tvTopTitle = findViewById(R.id.tvTopTitle);
-tvDrawerName = findViewById(R.id.tvDrawerName);
-tvDrawerUser = findViewById(R.id.tvDrawerUser);
-ivDrawerAvatar = findViewById(R.id.ivDrawerAvatar);
-ivProfileAvatar = findViewById(R.id.ivProfileAvatar);
-viewProfile = findViewById(R.id.viewProfile);
-viewMessages = findViewById(R.id.viewMessages);
-viewRecs = findViewById(R.id.viewRecs);
-viewAbout = findViewById(R.id.viewAbout);
-lvDialogs = findViewById(R.id.lvDialogs);
-lvWall = findViewById(R.id.lvWall);
-lvRecs = findViewById(R.id.lvRecs);
-etSearchUser = findViewById(R.id.etSearchUser);
-etStatus = findViewById(R.id.etStatus);
-etWallPost = findViewById(R.id.etWallPost);
-tvWallPhotoState = findViewById(R.id.tvWallPhotoState);
-findViewById(R.id.btnMenu).setOnClickListener(v -> drawer.openDrawer(Gravity.LEFT));
-findViewById(R.id.navProfile).setOnClickListener(v -> { drawer.closeDrawers(); showSection("profile"); });
-findViewById(R.id.navMessages).setOnClickListener(v -> { drawer.closeDrawers(); showSection("messages"); });
-findViewById(R.id.navRecs).setOnClickListener(v -> { drawer.closeDrawers(); showSection("recs"); });
-findViewById(R.id.navAbout).setOnClickListener(v -> { drawer.closeDrawers(); showSection("about"); });
-findViewById(R.id.navLogout).setOnClickListener(v -> {
-getSharedPreferences("wk_auth", MODE_PRIVATE).edit().clear().apply();
-startActivity(new Intent(this, LoginActivity.class));
-finish();
-});
-findViewById(R.id.btnRefreshChats).setOnClickListener(v -> loadChats());
-findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
-findViewById(R.id.btnRefreshRecs).setOnClickListener(v -> loadRecs());
-findViewById(R.id.btnSaveStatus).setOnClickListener(v -> {
-String st = etStatus.getText().toString().trim();
-new Thread(() -> {
-try { PikApi.updateStatus(st); runOnUiThread(() -> Toast.makeText(this, "РЎС‚Р°С‚СѓСЃ РѕР±РЅРѕРІР»С‘РЅ", Toast.LENGTH_SHORT).show()); }
-catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-});
-findViewById(R.id.btnChangeAvatar).setOnClickListener(v -> pickImage(REQ_AVATAR_PHOTO));
-findViewById(R.id.btnWallAttach).setOnClickListener(v -> pickImage(REQ_WALL_PHOTO));
-findViewById(R.id.btnWallSend).setOnClickListener(v -> {
-String txt = etWallPost.getText().toString().trim(), img = pendingWallImage;
-if (txt.isEmpty() && img == null) return;
-etWallPost.setText(""); pendingWallImage = null; tvWallPhotoState.setVisibility(View.GONE);
-new Thread(() -> {
-try { PikApi.publishWallPost(txt, img); loadWall(); }
-catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-});
-lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
-PikApi.ChatItem item = chats.get(position);
-Intent i = new Intent(this, ChatActivity.class);
-i.putExtra("chatId", item.id);
-i.putExtra("chatTitle", item.title);
-startActivity(i);
-});
-updateHeaderInfo();
-showSection("messages");
-}
-private void updateHeaderInfo() {
-tvDrawerName.setText(PikApi.myName);
-tvDrawerUser.setText("@" + PikApi.myUsername);
-((TextView) findViewById(R.id.tvProfileName)).setText(PikApi.myName);
-((TextView) findViewById(R.id.tvProfileUser)).setText("@" + PikApi.myUsername);
-etStatus.setText(PikApi.myStatus);
-Bitmap bmp = PikApi.decodeBase64Image(PikApi.myAvatar);
-if (bmp != null) { ivDrawerAvatar.setImageBitmap(bmp); ivProfileAvatar.setImageBitmap(bmp); }
-}
-private void showSection(String sec) {
-viewProfile.setVisibility("profile".equals(sec) ? View.VISIBLE : View.GONE);
-viewMessages.setVisibility("messages".equals(sec) ? View.VISIBLE : View.GONE);
-viewRecs.setVisibility("recs".equals(sec) ? View.VISIBLE : View.GONE);
-viewAbout.setVisibility("about".equals(sec) ? View.VISIBLE : View.GONE);
-if ("profile".equals(sec)) { tvTopTitle.setText("РњРѕСЏ СЃС‚СЂР°РЅРёС†Р°"); loadWall(); }
-else if ("messages".equals(sec)) { tvTopTitle.setText("РЎРѕРѕР±С‰РµРЅРёСЏ"); loadChats(); }
-else if ("recs".equals(sec)) { tvTopTitle.setText("Р РµРєРѕРјРµРЅРґР°С†РёРё"); loadRecs(); }
-else if ("about".equals(sec)) { tvTopTitle.setText("Рћ РЅР°СЃ"); }
-}
-private void pickImage(int code) {
-Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-intent.setType("image/*");
-startActivityForResult(Intent.createChooser(intent, "Р’С‹Р±РµСЂРёС‚Рµ С„РѕС‚Рѕ"), code);
-}
-@Override
-protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-super.onActivityResult(requestCode, resultCode, data);
-if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-Uri uri = data.getData();
-new Thread(() -> {
-try {
-if (requestCode == REQ_WALL_PHOTO) {
-pendingWallImage = PikApi.compressUriToBase64(this, uri, 900);
-runOnUiThread(() -> { tvWallPhotoState.setText("Р¤РѕС‚Рѕ РїСЂРёРєСЂРµРїР»РµРЅРѕ"); tvWallPhotoState.setVisibility(View.VISIBLE); });
-} else if (requestCode == REQ_AVATAR_PHOTO) {
-String b64 = PikApi.compressUriToBase64(this, uri, 320);
-PikApi.updateAvatar(b64);
-runOnUiThread(() -> { updateHeaderInfo(); Toast.makeText(this, "РђРІР°С‚Р°СЂ РѕР±РЅРѕРІР»С‘РЅ", Toast.LENGTH_SHORT).show(); });
-}
-} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "РћС€РёР±РєР° С„РѕС‚Рѕ: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-}
-private void startNewChat() {
-String target = etSearchUser.getText().toString().trim();
-if (target.isEmpty()) return;
-new Thread(() -> {
-try {
-String chatId = PikApi.startDirectChatByUsername(target);
-runOnUiThread(() -> {
-etSearchUser.setText("");
-Intent i = new Intent(this, ChatActivity.class);
-i.putExtra("chatId", chatId);
-i.putExtra("chatTitle", "@" + target.replaceFirst("^@", ""));
-startActivity(i);
-});
-} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-}
-private void loadChats() {
-new Thread(() -> {
-try {
-chats = PikApi.loadChats();
-List<String> rows = new ArrayList<>();
-for (PikApi.ChatItem c : chats) rows.add(c.title + "\n" + c.lastText);
-runOnUiThread(() -> lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows)));
-} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "РћС€РёР±РєР°: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-}
-private void loadWall() {
-new Thread(() -> {
-try { List<PikApi.PostItem> posts = PikApi.loadMyWall(); runOnUiThread(() -> lvWall.setAdapter(new PostAdapter(posts))); }
-catch (Exception ignored) {}
-}).start();
-}
-private void loadRecs() {
-new Thread(() -> {
-try { List<PikApi.PostItem> posts = PikApi.loadRecommendations(); runOnUiThread(() -> lvRecs.setAdapter(new PostAdapter(posts))); }
-catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "РћС€РёР±РєР° Р»РµРЅС‚С‹: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-}).start();
-}
-private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
-PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
-@Override
-public View getView(int position, View convertView, ViewGroup parent) {
-PikApi.PostItem p = getItem(position);
-LinearLayout card = new LinearLayout(MainActivity.this);
-card.setOrientation(LinearLayout.VERTICAL);
-card.setBackgroundColor(0xFFFFFFFF);
-card.setPadding(24, 20, 24, 20);
-TextView tvAuthor = new TextView(MainActivity.this);
-tvAuthor.setText(p.authorTitle); tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(15);
-card.addView(tvAuthor);
-if (p.text != null && !p.text.isEmpty()) {
-TextView tvBody = new TextView(MainActivity.this);
-tvBody.setText(p.text); tvBody.setTextColor(0xFF000000); tvBody.setTextSize(14); tvBody.setPadding(0, 8, 0, 8);
-card.addView(tvBody);
-}
-if (p.image != null && !p.image.isEmpty()) {
-Bitmap bmp = PikApi.decodeBase64Image(p.image);
-if (bmp != null) {
-ImageView iv = new ImageView(MainActivity.this);
-iv.setImageBitmap(bmp); iv.setAdjustViewBounds(true); iv.setMaxHeight(600);
-card.addView(iv);
-}
-}
-if (p.isChannel && p.targetChatId != null && !p.targetChatId.isEmpty()) {
-card.setOnClickListener(v -> {
-Intent i = new Intent(MainActivity.this, ChatActivity.class);
-i.putExtra("chatId", p.targetChatId); i.putExtra("chatTitle", p.authorTitle);
-startActivity(i);
-});
-}
-return card;
-}
-}
+    private static final int REQ_WALL_PHOTO = 101;
+    private static final int REQ_AVATAR_PHOTO = 102;
+    private DrawerLayout drawer;
+    private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState;
+    private ImageView ivDrawerAvatar, ivProfileAvatar;
+    private View viewProfile, viewMessages, viewRecs, viewAbout;
+    private List<PikApi.ChatItem> chats = new ArrayList<>();
+    private ListView lvDialogs, lvWall, lvRecs;
+    private EditText etSearchUser, etStatus, etWallPost;
+    private String pendingWallImage = null;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        drawer = findViewById(R.id.drawerLayout);
+        tvTopTitle = findViewById(R.id.tvTopTitle);
+        tvDrawerName = findViewById(R.id.tvDrawerName);
+        tvDrawerUser = findViewById(R.id.tvDrawerUser);
+        ivDrawerAvatar = findViewById(R.id.ivDrawerAvatar);
+        ivProfileAvatar = findViewById(R.id.ivProfileAvatar);
+        viewProfile = findViewById(R.id.viewProfile);
+        viewMessages = findViewById(R.id.viewMessages);
+        viewRecs = findViewById(R.id.viewRecs);
+        viewAbout = findViewById(R.id.viewAbout);
+        lvDialogs = findViewById(R.id.lvDialogs);
+        lvWall = findViewById(R.id.lvWall);
+        lvRecs = findViewById(R.id.lvRecs);
+        etSearchUser = findViewById(R.id.etSearchUser);
+        etStatus = findViewById(R.id.etStatus);
+        etWallPost = findViewById(R.id.etWallPost);
+        tvWallPhotoState = findViewById(R.id.tvWallPhotoState);
+
+        findViewById(R.id.btnMenu).setOnClickListener(v -> {
+            if (drawer != null) drawer.openDrawer(Gravity.LEFT);
+        });
+        findViewById(R.id.navMessages).setOnClickListener(v -> { drawer.closeDrawers(); showSection("messages"); });
+        findViewById(R.id.navProfile).setOnClickListener(v -> { drawer.closeDrawers(); showSection("profile"); });
+        findViewById(R.id.navRecs).setOnClickListener(v -> { drawer.closeDrawers(); showSection("recs"); });
+        findViewById(R.id.navAbout).setOnClickListener(v -> { drawer.closeDrawers(); showSection("about"); });
+        findViewById(R.id.navLogout).setOnClickListener(v -> {
+            getSharedPreferences("wk_auth", MODE_PRIVATE).edit().clear().apply();
+            startActivity(new Intent(this, LoginActivity.class));
+            finish();
+        });
+
+        findViewById(R.id.btnRefreshChats).setOnClickListener(v -> loadChats());
+        findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
+        findViewById(R.id.btnRefreshRecs).setOnClickListener(v -> loadRecs());
+
+        findViewById(R.id.btnSaveStatus).setOnClickListener(v -> {
+            String st = etStatus.getText().toString().trim();
+            new Thread(() -> {
+                try {
+                    PikApi.updateStatus(st);
+                    runOnUiThread(() -> Toast.makeText(this, "Статус обновлён", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            }).start();
+        });
+        findViewById(R.id.btnChangeAvatar).setOnClickListener(v -> pickImage(REQ_AVATAR_PHOTO));
+        findViewById(R.id.btnWallAttach).setOnClickListener(v -> pickImage(REQ_WALL_PHOTO));
+        findViewById(R.id.btnWallSend).setOnClickListener(v -> {
+            String txt = etWallPost.getText().toString().trim(), img = pendingWallImage;
+            if (txt.isEmpty() && img == null) return;
+            etWallPost.setText(""); pendingWallImage = null; tvWallPhotoState.setVisibility(View.GONE);
+            new Thread(() -> {
+                try { PikApi.publishWallPost(txt, img); loadWall(); }
+                catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
+            }).start();
+        });
+
+        lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
+            PikApi.ChatItem item = chats.get(position);
+            Intent i = new Intent(this, ChatActivity.class);
+            i.putExtra("chatId", item.id);
+            i.putExtra("chatTitle", item.title);
+            startActivity(i);
+        });
+
+        updateHeaderInfo();
+        showSection("messages");
+    }
+
+    private void updateHeaderInfo() {
+        tvDrawerName.setText(PikApi.myName);
+        tvDrawerUser.setText("@" + PikApi.myUsername);
+        ((TextView) findViewById(R.id.tvProfileName)).setText(PikApi.myName);
+        ((TextView) findViewById(R.id.tvProfileUser)).setText("@" + PikApi.myUsername);
+        etStatus.setText(PikApi.myStatus);
+        Bitmap bmp = PikApi.decodeBase64Image(PikApi.myAvatar);
+        if (bmp != null) { ivDrawerAvatar.setImageBitmap(bmp); ivProfileAvatar.setImageBitmap(bmp); }
+    }
+
+    private void showSection(String sec) {
+        viewProfile.setVisibility("profile".equals(sec) ? View.VISIBLE : View.GONE);
+        viewMessages.setVisibility("messages".equals(sec) ? View.VISIBLE : View.GONE);
+        viewRecs.setVisibility("recs".equals(sec) ? View.VISIBLE : View.GONE);
+        viewAbout.setVisibility("about".equals(sec) ? View.VISIBLE : View.GONE);
+        if ("profile".equals(sec)) { tvTopTitle.setText("Моя страница"); loadWall(); }
+        else if ("messages".equals(sec)) { tvTopTitle.setText("Сообщения"); loadChats(); }
+        else if ("recs".equals(sec)) { tvTopTitle.setText("Рекомендации"); loadRecs(); }
+        else if ("about".equals(sec)) { tvTopTitle.setText("О нас"); }
+    }
+
+    private void pickImage(int code) {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        startActivityForResult(Intent.createChooser(intent, "Выберите фото"), code);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        new Thread(() -> {
+            try {
+                if (requestCode == REQ_WALL_PHOTO) {
+                    pendingWallImage = PikApi.compressUriToBase64(this, uri, 900);
+                    runOnUiThread(() -> { tvWallPhotoState.setText("Фото прикреплено"); tvWallPhotoState.setVisibility(View.VISIBLE); });
+                } else if (requestCode == REQ_AVATAR_PHOTO) {
+                    String b64 = PikApi.compressUriToBase64(this, uri, 320);
+                    PikApi.updateAvatar(b64);
+                    runOnUiThread(() -> { updateHeaderInfo(); Toast.makeText(this, "Аватар обновлён", Toast.LENGTH_SHORT).show(); });
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка фото: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void startNewChat() {
+        String target = etSearchUser.getText().toString().trim();
+        if (target.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                String chatId = PikApi.startDirectChatByUsername(target);
+                runOnUiThread(() -> {
+                    etSearchUser.setText("");
+                    Intent i = new Intent(this, ChatActivity.class);
+                    i.putExtra("chatId", chatId);
+                    i.putExtra("chatTitle", "@" + target.replaceFirst("^@", ""));
+                    startActivity(i);
+                });
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        }).start();
+    }
+
+    private void loadChats() {
+        new Thread(() -> {
+            try {
+                chats = PikApi.loadChats();
+                List<String> rows = new ArrayList<>();
+                for (PikApi.ChatItem c : chats) rows.add(c.title + "\n" + c.lastText);
+                runOnUiThread(() -> lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows)));
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        }).start();
+    }
+
+    private void loadWall() {
+        new Thread(() -> {
+            try { List<PikApi.PostItem> posts = PikApi.loadMyWall(); runOnUiThread(() -> lvWall.setAdapter(new PostAdapter(posts))); }
+            catch (Exception ignored) {}
+        }).start();
+    }
+
+    private void loadRecs() {
+        new Thread(() -> {
+            try { List<PikApi.PostItem> posts = PikApi.loadRecommendations(); runOnUiThread(() -> lvRecs.setAdapter(new PostAdapter(posts))); }
+            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка ленты: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        }).start();
+    }
+
+    private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
+        PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            PikApi.PostItem p = getItem(position);
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundColor(0xFFFFFFFF);
+            card.setPadding(24, 20, 24, 20);
+            TextView tvAuthor = new TextView(MainActivity.this);
+            tvAuthor.setText(p.authorTitle); tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(15);
+            card.addView(tvAuthor);
+            if (p.text != null && !p.text.isEmpty()) {
+                TextView tvBody = new TextView(MainActivity.this);
+                tvBody.setText(p.text); tvBody.setTextColor(0xFF000000); tvBody.setTextSize(14); tvBody.setPadding(0, 8, 0, 8);
+                card.addView(tvBody);
+            }
+            if (p.image != null && !p.image.isEmpty()) {
+                Bitmap bmp = PikApi.decodeBase64Image(p.image);
+                if (bmp != null) {
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(bmp); iv.setAdjustViewBounds(true); iv.setMaxHeight(600);
+                    card.addView(iv);
+                }
+            }
+            if (p.isChannel && p.targetChatId != null && !p.targetChatId.isEmpty()) {
+                card.setOnClickListener(v -> {
+                    Intent i = new Intent(MainActivity.this, ChatActivity.class);
+                    i.putExtra("chatId", p.targetChatId); i.putExtra("chatTitle", p.authorTitle);
+                    startActivity(i);
+                });
+            }
+            return card;
+        }
+    }
 }
