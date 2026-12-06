@@ -75,6 +75,8 @@ public class PikApi {
         public long time = 0;
         public boolean isChannel = false;
         public String targetChatId = "";
+        public String channelId = "";
+        public String channelName = "";
     }
 
     public static class ChannelItem {
@@ -85,6 +87,14 @@ public class PikApi {
         public String adminName = "";
         public long createdAt = 0;
         public boolean mine = false;
+    }
+
+    public static class UserInfoItem {
+        public String uid = "";
+        public String name = "";
+        public String username = "";
+        public String status = "";
+        public String avatar = "";
     }
 
     private static final OkHttpClient http = new OkHttpClient.Builder()
@@ -278,6 +288,17 @@ public class PikApi {
         writeJson("PATCH", "/users/" + myUid, new JSONObject().put("avatar", myAvatar));
     }
 
+    public static UserInfoItem loadUserInfo(String uid) throws Exception {
+        JSONObject f = jsonGet("/users/" + uid);
+        UserInfoItem u = new UserInfoItem();
+        u.uid = uid;
+        u.name = f.optString("name", "");
+        u.username = f.optString("username", "");
+        u.status = f.optString("status", "");
+        u.avatar = f.optString("avatar", "");
+        return u;
+    }
+
     // ===================== СТЕНА =====================
 
     public static void publishWallPost(String text, String image) throws Exception {
@@ -294,7 +315,11 @@ public class PikApi {
     }
 
     public static List<PostItem> loadMyWall() throws Exception {
-        JSONObject idx = jsonGet("/userPosts/" + myUid);
+        return loadUserWall(myUid);
+    }
+
+    public static List<PostItem> loadUserWall(String uid) throws Exception {
+        JSONObject idx = jsonGet("/userPosts/" + uid);
         List<PostItem> out = new ArrayList<>();
         Iterator<String> it = idx.keys();
         while (it.hasNext()) {
@@ -332,6 +357,16 @@ public class PikApi {
         p.image = f.optString("image", "");
         p.createdAt = f.optLong("createdAt");
         p.time = p.createdAt;
+        p.channelId = f.optString("channelId", "");
+        p.channelName = f.optString("channelName", "");
+        if (!p.channelId.isEmpty()) {
+            p.isChannel = true;
+            p.targetChatId = p.channelId;
+            if (!p.channelName.isEmpty()) {
+                p.authorTitle = p.channelName;
+                p.authorName = p.channelName;
+            }
+        }
         return p;
     }
 
@@ -349,11 +384,26 @@ public class PikApi {
         return id;
     }
 
-    public static void publishChannelPost(String channelId, String text, String image) throws Exception {
+    public static ChannelItem loadChannel(String channelId) throws Exception {
+        JSONObject f = jsonGet("/channels/" + channelId);
+        ChannelItem c = new ChannelItem();
+        c.id = channelId;
+        c.name = f.optString("name", "");
+        c.about = f.optString("about", "");
+        c.adminId = f.optString("adminId", "");
+        c.adminName = c.adminId.isEmpty() ? "" : cachedName(c.adminId);
+        c.createdAt = f.optLong("createdAt");
+        c.mine = c.adminId.equals(myUid);
+        return c;
+    }
+
+    public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
         long now = System.currentTimeMillis();
+        String author = (channelName == null || channelName.isEmpty()) ? myName : channelName;
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid)
-                .put("authorName", myName)
+                .put("authorName", author)
+                .put("channelName", author)
                 .put("text", text == null ? "" : text)
                 .put("createdAt", now)
                 .put("channelId", channelId);
@@ -396,9 +446,13 @@ public class PikApi {
             PostItem p = new PostItem();
             p.id = id;
             p.authorId = f.optString("authorId", "");
-            p.authorName = f.optString("authorName", "");
-            if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
-            p.authorTitle = p.authorName;
+            String name = f.optString("channelName", "");
+            if (name.isEmpty()) name = f.optString("authorName", "");
+            p.authorName = name;
+            p.author = name;
+            p.authorTitle = name;
+            p.channelId = channelId;
+            p.channelName = name;
             p.text = f.optString("text", "");
             p.image = f.optString("image", "");
             p.createdAt = f.optLong("createdAt");
