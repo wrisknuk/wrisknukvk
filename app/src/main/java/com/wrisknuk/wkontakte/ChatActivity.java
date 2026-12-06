@@ -1,8 +1,9 @@
 package com.wrisknuk.wkontakte;
-
 import android.os.Bundle;
 import android.os.Handler;
+import android.view.View;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -12,18 +13,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ChatActivity extends AppCompatActivity {
-    private String chatId;
+    private TextView tvChatTitle;
+    private Button btnBack, btnSend;
     private ListView lvMessages;
     private EditText etMessage;
-    private final List<String> rows = new ArrayList<>();
+    private String chatId;
+    private final List<String> formattedMessages = new ArrayList<>();
     private ArrayAdapter<String> adapter;
-    private boolean isLoading = false;
-
     private final Handler handler = new Handler();
-    private final Runnable poller = new Runnable() {
-        @Override
-        public void run() {
-            refreshMessages(false);
+    private boolean isRunning = false;
+    private final Runnable pollRunnable = new Runnable() {
+        @Override public void run() {
+            if (!isRunning) return;
+            loadMessages(false);
             handler.postDelayed(this, 4000);
         }
     };
@@ -32,84 +34,78 @@ public class ChatActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_chat);
-
-        chatId = getIntent().getStringExtra("chatId");
-        String title = getIntent().getStringExtra("chatTitle");
-        ((TextView) findViewById(R.id.tvChatTitle)).setText(title);
-
+        tvChatTitle = findViewById(R.id.tvChatTitle);
+        btnBack = findViewById(R.id.btnBack);
         lvMessages = findViewById(R.id.lvMessages);
         etMessage = findViewById(R.id.etMessage);
-
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
+        btnSend = findViewById(R.id.btnSend);
+        chatId = getIntent().getStringExtra("chatId");
+        String title = getIntent().getStringExtra("title");
+        tvChatTitle.setText(title != null && !title.isEmpty() ? title : "Диалог");
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, formattedMessages);
         lvMessages.setAdapter(adapter);
-
-        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnReloadChat).setOnClickListener(v -> refreshMessages(true));
-        findViewById(R.id.btnSend).setOnClickListener(v -> send());
+        btnBack.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
+        btnSend.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sendCurrentMessage(); } });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshMessages(true);
-        handler.postDelayed(poller, 4000);
+        isRunning = true;
+        loadMessages(true);
+        handler.postDelayed(pollRunnable, 4000);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        handler.removeCallbacks(poller);
+        isRunning = false;
+        handler.removeCallbacks(pollRunnable);
     }
 
-    private void refreshMessages(final boolean scrollDown) {
-        if (isLoading) return;
-        isLoading = true;
-        new Thread(() -> {
-            Exception err = null;
-            List<String> nextRows = new ArrayList<>();
-            try {
-                List<PikApi.MsgItem> list = PikApi.loadMessages(chatId);
-                for (PikApi.MsgItem m : list) {
-                    nextRows.add((m.mine ? "Вы: " : "Собеседник: ") + m.text);
+    private void loadMessages(final boolean forceScroll) {
+        if (chatId == null) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                List<PikApi.MessageItem> msgs = PikApi.loadMessages(ChatActivity.this, chatId);
+                final List<String> lines = new ArrayList<>();
+                for (PikApi.MessageItem m : msgs) {
+                    lines.add(m.authorName + " [" + PikApi.formatDisplayTime(m.createdAt) + "]:\n" + m.text);
                 }
-            } catch (Exception e) {
-                err = e;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        boolean needScroll = forceScroll || (lines.size() > formattedMessages.size());
+                        formattedMessages.clear();
+                        formattedMessages.addAll(lines);
+                        adapter.notifyDataSetChanged();
+                        if (needScroll && !formattedMessages.isEmpty()) {
+                            lvMessages.setSelection(formattedMessages.size() - 1);
+                        }
+                    }
+                });
             }
-            final Exception e2 = err;
-            final List<String> toShow = nextRows;
-            runOnUiThread(() -> {
-                isLoading = false;
-                if (e2 != null) return;
-                boolean changed = toShow.size() != rows.size();
-                rows.clear();
-                rows.addAll(toShow);
-                adapter.notifyDataSetChanged();
-                if ((scrollDown || changed) && !rows.isEmpty()) {
-                    lvMessages.setSelection(rows.size() - 1);
-                }
-            });
         }).start();
     }
 
-    private void send() {
-        String text = etMessage.getText().toString().trim();
-        if (text.isEmpty()) return;
-        etMessage.setText("");
-        new Thread(() -> {
-            Exception err = null;
-            try {
-                PikApi.sendMessage(chatId, text);
-            } catch (Exception e) {
-                err = e;
+    private void sendCurrentMessage() {
+        final String text = etMessage.getText().toString().trim();
+        if (text.isEmpty() || chatId == null) return;
+        btnSend.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final boolean ok = PikApi.sendMessage(ChatActivity.this, chatId, text);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        btnSend.setEnabled(true);
+                        if (ok) {
+                            etMessage.setText("");
+                            loadMessages(true);
+                        } else {
+                            Toast.makeText(ChatActivity.this, "Не удалось отправить", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
             }
-            final Exception e2 = err;
-            runOnUiThread(() -> {
-                if (e2 != null) {
-                    Toast.makeText(this, "Ошибка: " + e2.getMessage(), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                refreshMessages(true);
-            });
         }).start();
     }
 }

@@ -1,0 +1,3 @@
+-keep class com.wrisknuk.wkontakte.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

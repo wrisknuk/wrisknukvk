@@ -1,8 +1,10 @@
 package com.wrisknuk.wkontakte;
-
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.Toast;
@@ -11,91 +13,78 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ChannelsActivity extends AppCompatActivity {
-    private List<PikApi.ChannelInfo> channels = new ArrayList<>();
-    private final List<String> rows = new ArrayList<>();
+    private Button btnBack, btnCreateChannel;
+    private EditText etChannelTitle;
+    private ListView lvChannels;
+    private final List<PikApi.ChatItem> channelsList = new ArrayList<>();
+    private final List<String> channelTitles = new ArrayList<>();
     private ArrayAdapter<String> adapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_channels);
-
-        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
-        ((ListView) findViewById(R.id.lvChannels)).setAdapter(adapter);
-
-        findViewById(R.id.btnChBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnChRefresh).setOnClickListener(v -> load());
-        findViewById(R.id.btnChCreate).setOnClickListener(v -> create());
-
-        ((ListView) findViewById(R.id.lvChannels)).setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= channels.size()) return;
-            PikApi.ChannelInfo ch = channels.get(position);
-            Intent i = new Intent(this, WallActivity.class);
-            i.putExtra("wallId", ch.id);
-            i.putExtra("title", ch.title);
-            startActivity(i);
+        btnBack = findViewById(R.id.btnBack);
+        etChannelTitle = findViewById(R.id.etChannelTitle);
+        btnCreateChannel = findViewById(R.id.btnCreateChannel);
+        lvChannels = findViewById(R.id.lvChannels);
+        adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, channelTitles);
+        lvChannels.setAdapter(adapter);
+        btnBack.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
+        btnCreateChannel.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { createChannel(); } });
+        lvChannels.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < channelsList.size()) {
+                    PikApi.ChatItem ch = channelsList.get(position);
+                    Intent i = new Intent(ChannelsActivity.this, WallActivity.class);
+                    i.putExtra("chatId", ch.id);
+                    i.putExtra("title", ch.title);
+                    startActivity(i);
+                }
+            }
         });
-
-        load();
+        loadChannels();
     }
 
-    private void create() {
-        final String raw = ((EditText) findViewById(R.id.etChannelName)).getText().toString().trim();
-        if (raw.isEmpty()) {
-            Toast.makeText(this, "Введите название канала", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        findViewById(R.id.btnChCreate).setEnabled(false);
-        new Thread(() -> {
-            String channelId = null;
-            Exception err = null;
-            try {
-                channelId = PikApi.createOrOpenChannel(raw);
-            } catch (Exception e) {
-                err = e;
+    private void loadChannels() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<PikApi.ChatItem> list = PikApi.loadChannels(ChannelsActivity.this);
+                final List<String> titles = new ArrayList<>();
+                for (PikApi.ChatItem c : list) titles.add(c.title.isEmpty() ? c.id : c.title);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        channelsList.clear();
+                        channelTitles.clear();
+                        channelsList.addAll(list);
+                        channelTitles.addAll(titles);
+                        adapter.notifyDataSetChanged();
+                    }
+                });
             }
-            final Exception e2 = err;
-            final String cid = channelId;
-            runOnUiThread(() -> {
-                findViewById(R.id.btnChCreate).setEnabled(true);
-                if (e2 != null) {
-                    Toast.makeText(this, e2.getMessage(), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                ((EditText) findViewById(R.id.etChannelName)).setText("");
-                load();
-                Intent i = new Intent(this, WallActivity.class);
-                i.putExtra("wallId", cid);
-                i.putExtra("title", raw.trim());
-                startActivity(i);
-            });
         }).start();
     }
 
-    private void load() {
-        new Thread(() -> {
-            Exception err = null;
-            List<PikApi.ChannelInfo> fresh = new ArrayList<>();
-            try {
-                fresh = PikApi.loadChannels();
-            } catch (Exception e) {
-                err = e;
+    private void createChannel() {
+        final String title = etChannelTitle.getText().toString().trim();
+        if (title.isEmpty()) return;
+        btnCreateChannel.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final String chatId = PikApi.createChannel(ChannelsActivity.this, title);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        btnCreateChannel.setEnabled(true);
+                        if (chatId != null) {
+                            etChannelTitle.setText("");
+                            loadChannels();
+                            Toast.makeText(ChannelsActivity.this, "Канал создан", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(ChannelsActivity.this, "Ошибка создания", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
             }
-            final Exception e2 = err;
-            final List<PikApi.ChannelInfo> toShow = fresh;
-            runOnUiThread(() -> {
-                if (e2 != null) {
-                    Toast.makeText(this, "Не удалось загрузить каналы: " + e2.getMessage(), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                channels = toShow;
-                rows.clear();
-                for (PikApi.ChannelInfo c : channels) {
-                    rows.add(c.title + "\n" + c.lastPost);
-                }
-                if (rows.isEmpty()) rows.add("Каналов пока нет. Введите название сверху и нажмите Создать");
-                adapter.notifyDataSetChanged();
-            });
         }).start();
     }
 }
