@@ -24,8 +24,9 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity {
     private static final int REQ_WALL_PHOTO = 101;
     private static final int REQ_AVATAR_PHOTO = 102;
+    private static final int REQ_CHANNEL_PHOTO = 103;
     private DrawerLayout drawer;
-    private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState;
+    private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState, tvChannelPhotoState;
     private TextView tvOtherName, tvOtherUser, tvOtherStatus;
     private ImageView ivDrawerAvatar, ivProfileAvatar, ivOtherAvatar;
     private View viewProfile, viewMessages, viewRecs, viewChannels, viewUserProfile, viewAbout;
@@ -34,6 +35,7 @@ public class MainActivity extends AppCompatActivity {
     private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
     private EditText etSearchUser, etStatus, etWallPost;
     private String pendingWallImage = null;
+    private String pendingChannelImage = null;
     private String currentChannelId = null;
     private String currentChannelName = null;
     private boolean inChannelView = false;
@@ -67,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
         etStatus = findViewById(R.id.etStatus);
         etWallPost = findViewById(R.id.etWallPost);
         tvWallPhotoState = findViewById(R.id.tvWallPhotoState);
+        tvChannelPhotoState = findViewById(R.id.tvChannelPhotoState);
         tvOtherName = findViewById(R.id.tvOtherName);
         tvOtherUser = findViewById(R.id.tvOtherUser);
         tvOtherStatus = findViewById(R.id.tvOtherStatus);
@@ -92,6 +95,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
+        findViewById(R.id.btnChannelAttach).setOnClickListener(v -> pickImage(REQ_CHANNEL_PHOTO));
         findViewById(R.id.btnSubscribe).setOnClickListener(v -> toggleSubscribe());
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
@@ -202,7 +206,9 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setVisibility(View.VISIBLE);
         findViewById(R.id.btnChannelBack).setVisibility(View.GONE);
         findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        findViewById(R.id.btnChannelAttach).setVisibility(View.GONE);
         findViewById(R.id.btnSubscribe).setVisibility(View.GONE);
+        tvChannelPhotoState.setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvChannelsCaption)).setText("Каналы сети");
         loadChannels();
     }
@@ -212,11 +218,14 @@ public class MainActivity extends AppCompatActivity {
         currentChannelId = channelId;
         currentSection = "channels";
         showOnly("channels");
+        pendingChannelImage = null;
+        tvChannelPhotoState.setVisibility(View.GONE);
         String n = (fallbackName == null || fallbackName.isEmpty()) ? "Канал" : fallbackName;
         tvTopTitle.setText(n);
         findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
         findViewById(R.id.btnChannelBack).setVisibility(View.VISIBLE);
         findViewById(R.id.btnChannelPost).setVisibility(View.GONE);
+        findViewById(R.id.btnChannelAttach).setVisibility(View.GONE);
         findViewById(R.id.btnSubscribe).setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvChannelsCaption)).setText(n);
         new Thread(() -> {
@@ -229,7 +238,9 @@ public class MainActivity extends AppCompatActivity {
                     String nm = c.name.isEmpty() ? n : c.name;
                     tvTopTitle.setText(nm);
                     ((TextView) findViewById(R.id.tvChannelsCaption)).setText(nm);
-                    findViewById(R.id.btnChannelPost).setVisibility(c.mine ? View.VISIBLE : View.GONE);
+                    int postVisibility = c.mine ? View.VISIBLE : View.GONE;
+                    findViewById(R.id.btnChannelPost).setVisibility(postVisibility);
+                    findViewById(R.id.btnChannelAttach).setVisibility(postVisibility);
                     View sb = findViewById(R.id.btnSubscribe);
                     if (c.mine) {
                         sb.setVisibility(View.GONE);
@@ -324,7 +335,7 @@ public class MainActivity extends AppCompatActivity {
         if (currentChannelId == null) return;
         final String ch = currentChannelId;
         final EditText etText = new EditText(this);
-        etText.setHint("Текст поста");
+        etText.setHint("Текст поста (можно только фото)");
         etText.setMinLines(3);
         etText.setGravity(Gravity.TOP);
         LinearLayout box = new LinearLayout(this);
@@ -336,10 +347,13 @@ public class MainActivity extends AppCompatActivity {
                 .setView(box)
                 .setPositiveButton("Опубликовать", (d, w) -> {
                     final String text = etText.getText().toString().trim();
-                    if (text.isEmpty()) return;
+                    final String img = pendingChannelImage;
+                    if (text.isEmpty() && img == null) return;
+                    pendingChannelImage = null;
+                    tvChannelPhotoState.setVisibility(View.GONE);
                     new Thread(() -> {
                         try {
-                            PikApi.publishChannelPost(ch, currentChannelName, text, null);
+                            PikApi.publishChannelPost(ch, currentChannelName, text, img);
                             runOnUiThread(() -> { Toast.makeText(this, "Опубликовано", Toast.LENGTH_SHORT).show(); loadChannelPosts(); });
                         } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
                     }).start();
@@ -364,6 +378,9 @@ public class MainActivity extends AppCompatActivity {
                 if (requestCode == REQ_WALL_PHOTO) {
                     pendingWallImage = PikApi.compressUriToBase64(this, uri, 900);
                     runOnUiThread(() -> { tvWallPhotoState.setText("Фото прикреплено"); tvWallPhotoState.setVisibility(View.VISIBLE); });
+                } else if (requestCode == REQ_CHANNEL_PHOTO) {
+                    pendingChannelImage = PikApi.compressUriToBase64(this, uri, 900);
+                    runOnUiThread(() -> { tvChannelPhotoState.setText("Фото прикреплено к записи канала"); tvChannelPhotoState.setVisibility(View.VISIBLE); });
                 } else if (requestCode == REQ_AVATAR_PHOTO) {
                     String b64 = PikApi.compressUriToBase64(this, uri, 320);
                     PikApi.updateAvatar(b64);
