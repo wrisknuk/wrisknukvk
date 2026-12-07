@@ -14,6 +14,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
+import android.text.method.LinkMovementMethod;
+import android.text.util.Linkify;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -977,6 +979,10 @@ public class ChatActivity extends AppCompatActivity {
                 TextView tvText = new TextView(ChatActivity.this);
                 tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
                 tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
+                // ссылки подсвечиваются и открываются браузером по умолчанию
+                Linkify.addLinks(tvText, Linkify.WEB_URLS);
+                tvText.setMovementMethod(LinkMovementMethod.getInstance());
+                tvText.setLinkTextColor(0xFF2A5885);
                 bubble.addView(tvText);
             }
 
