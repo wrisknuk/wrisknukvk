@@ -148,6 +148,7 @@ public class PikApi {
     private static final Map<String, String> userNames = new HashMap<>();
     private static final Map<String, String> userAvatars = new HashMap<>();
     private static final Map<String, String> channelNames = new HashMap<>();
+    private static final Map<String, String> channelAvatars = new HashMap<>();
 
     // ===================== ВХОД / РЕГИСТРАЦИЯ =====================
 
@@ -200,6 +201,7 @@ public class PikApi {
         userNames.clear();
         userAvatars.clear();
         channelNames.clear();
+        channelAvatars.clear();
     }
 
     // ===================== ПРОФИЛЬ =====================
@@ -376,6 +378,18 @@ public class PikApi {
             if (n.isEmpty()) return "";
             channelNames.put(channelId, n);
             return n;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String cachedChannelAvatar(String channelId) {
+        if (channelAvatars.containsKey(channelId)) return channelAvatars.get(channelId);
+        try {
+            JSONObject f = jsonGet("/channels/" + channelId);
+            String a = f.optString("avatar", "");
+            channelAvatars.put(channelId, a);
+            return a;
         } catch (Exception e) {
             return "";
         }
@@ -881,6 +895,9 @@ public class PikApi {
                 p.authorName = p.channelName;
                 p.author = p.channelName;
             }
+            // аватар — из канала, а не из профиля владельца; fallback на владельца, если у канала фото нет
+            String chAv = cachedChannelAvatar(p.channelId);
+            if (!chAv.isEmpty()) p.authorAvatar = chAv;
         }
         return p;
     }
@@ -917,6 +934,7 @@ public class PikApi {
             c.subscribed = subs.has(myUid);
         }
         channelNames.put(channelId, c.name);
+        channelAvatars.put(channelId, c.avatar);
         return c;
     }
 
@@ -980,6 +998,7 @@ public class PikApi {
         JSONObject ch = jsonGet("/channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять фото канала");
         writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("avatar", b64 == null ? "" : b64));
+        channelAvatars.put(channelId, b64 == null ? "" : b64);
     }
 
     public static ChannelItem findChannelByHandle(String handle) throws Exception {
@@ -1072,6 +1091,7 @@ public class PikApi {
                 c.subscribed = subs.has(myUid);
             }
             channelNames.put(id, c.name);
+            channelAvatars.put(id, c.avatar);
             out.add(c);
         }
         Collections.sort(out, (a, b) -> Long.compare(a.createdAt, b.createdAt));
@@ -1083,6 +1103,7 @@ public class PikApi {
         String chName = chObj.optString("name", "");
         if (!chName.isEmpty()) channelNames.put(channelId, chName);
         String chAvatar = chObj.optString("avatar", "");
+        channelAvatars.put(channelId, chAvatar);
         JSONObject obj = jsonGet("/channelPosts/" + channelId);
         List<String> ids = new ArrayList<>();
         Iterator<String> it = obj.keys();
