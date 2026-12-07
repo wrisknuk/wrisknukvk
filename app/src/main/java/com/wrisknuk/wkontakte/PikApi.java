@@ -98,6 +98,9 @@ public class PikApi {
         public String voice = "";
         public String audio = "";
         public String audioName = "";
+        public String video = "";
+        public String videoName = "";
+        public String videoThumb = "";
         public String pollQuestion = "";
         public List<String> pollOptions = new ArrayList<>();
         public Map<Integer, Integer> pollCounts = new HashMap<>();
@@ -796,17 +799,17 @@ public class PikApi {
     public static void publishWallPost(String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        publishWallPost(text, imgs, null, null, null, null, null, "");
+        publishWallPost(text, imgs, null, null, null, null, null, "", null, null, null);
     }
 
     public static void publishWallPost(String text, String image, String thumb) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        publishWallPost(text, imgs, null, null, null, null, null, thumb);
+        publishWallPost(text, imgs, null, null, null, null, null, thumb, null, null, null);
     }
 
-    // полная публикация на стене: фото (до 6), голос, аудио, опрос — наравне с каналами
-    public static void publishWallPost(String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb) throws Exception {
+    // полная публикация на стене: фото (до 6), голос, аудио, опрос, видео
+    public static void publishWallPost(String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb, String video, String videoName, String videoThumb) throws Exception {
         long now = System.currentTimeMillis();
         JSONArray imgsArr = new JSONArray();
         String firstImg = "";
@@ -839,6 +842,11 @@ public class PikApi {
             for (String s : pollOptions) po.put(s);
             fields.put("pollQuestion", pollQuestion);
             fields.put("pollOptions", po);
+        }
+        if (video != null && !video.isEmpty()) {
+            fields.put("video", video);
+            fields.put("videoName", videoName == null ? "" : videoName);
+            if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
         JSONObject resp = writeJson("POST", "/posts", fields);
         String id = resp.optString("name", "");
@@ -915,6 +923,9 @@ public class PikApi {
         p.voice = f.optString("voice", "");
         p.audio = f.optString("audio", "");
         p.audioName = f.optString("audioName", "");
+        p.video = f.optString("video", "");
+        p.videoName = f.optString("videoName", "");
+        p.videoThumb = f.optString("videoThumb", "");
         p.pollQuestion = f.optString("pollQuestion", "");
         p.pollOptions = parsePollOptions(f);
         p.createdAt = f.optLong("createdAt");
@@ -1048,18 +1059,23 @@ public class PikApi {
     public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        publishChannelPost(channelId, channelName, text, imgs, null, null, null, null, null, "");
+        publishChannelPost(channelId, channelName, text, imgs, null, null, null, null, null, "", null, null, null);
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
-        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, null, null, "");
+        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, null, null, "", null, null, null);
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) throws Exception {
-        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, pollQuestion, pollOptions, "");
+        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, pollQuestion, pollOptions, "", null, null, null);
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb) throws Exception {
+        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, pollQuestion, pollOptions, thumb, null, null, null);
+    }
+
+    // полная публикация в канале: фото (до 6), голос, аудио, опрос, видео
+    public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb, String video, String videoName, String videoThumb) throws Exception {
         JSONObject ch = jsonGet("/channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Писать в канал может только владелец");
         long now = System.currentTimeMillis();
@@ -1097,6 +1113,11 @@ public class PikApi {
             for (String s : pollOptions) po.put(s);
             fields.put("pollQuestion", pollQuestion);
             fields.put("pollOptions", po);
+        }
+        if (video != null && !video.isEmpty()) {
+            fields.put("video", video);
+            fields.put("videoName", videoName == null ? "" : videoName);
+            if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
         JSONObject resp = writeJson("POST", "/channelPosts/" + channelId, fields);
         String id = resp.optString("name", "");
@@ -1167,6 +1188,9 @@ public class PikApi {
             p.voice = f.optString("voice", "");
             p.audio = f.optString("audio", "");
             p.audioName = f.optString("audioName", "");
+            p.video = f.optString("video", "");
+            p.videoName = f.optString("videoName", "");
+            p.videoThumb = f.optString("videoThumb", "");
             p.pollQuestion = f.optString("pollQuestion", "");
             p.pollOptions = parsePollOptions(f);
             p.createdAt = f.optLong("createdAt");
