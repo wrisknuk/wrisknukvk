@@ -55,11 +55,18 @@ public class ChatActivity extends AppCompatActivity {
     private EditText etMessage;
     private TextView tvChatPhotoState;
     private Button btnAttach;
+    private View llReplyBar;
+    private TextView tvReplyText;
     private MsgAdapter adapter;
     private boolean firstLoadDone = false;
     private final List<String> pendingImages = new ArrayList<>();
     private String pendingAudio = null;
     private String pendingAudioName = "";
+    private String pendingReplyId = "";
+    private String pendingReplyText = "";
+    private String pendingReplyName = "";
+    private String pendingEditId = "";
+    private String barMode = ""; // "", "reply", "edit"
     private final Handler handler = new Handler();
     private final Runnable poller = new Runnable() {
         @Override public void run() { refreshMessages(); handler.postDelayed(this, 4000); }
@@ -93,10 +100,13 @@ public class ChatActivity extends AppCompatActivity {
         etMessage = findViewById(R.id.etMessage);
         tvChatPhotoState = findViewById(R.id.tvChatPhotoState);
         btnAttach = findViewById(R.id.btnAttach);
+        llReplyBar = findViewById(R.id.llReplyBar);
+        tvReplyText = findViewById(R.id.tvReplyText);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnReloadChat).setOnClickListener(v -> fullReload());
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
+        findViewById(R.id.btnReplyCancel).setOnClickListener(v -> cancelBar());
 
         btnAttach.setOnClickListener(v -> {
             if (recording) {
@@ -197,6 +207,60 @@ public class ChatActivity extends AppCompatActivity {
         return "";
     }
 
+    private static String snippetOf(PikApi.MsgItem m) {
+        if (m.text != null && !m.text.isEmpty()) return m.text;
+        if (m.pollQuestion != null && !m.pollQuestion.isEmpty()) return "📊 " + m.pollQuestion;
+        if (m.voice != null && !m.voice.isEmpty()) return "Голосовое сообщение";
+        if (m.audio != null && !m.audio.isEmpty()) return "Аудио: " + (m.audioName == null || m.audioName.isEmpty() ? "файл" : m.audioName);
+        if (m.images != null && m.images.size() > 1) return "Фото (" + m.images.size() + ")";
+        if (m.images != null && m.images.size() == 1) return "Фото";
+        return "Сообщение";
+    }
+
+    private void setReply(PikApi.MsgItem m) {
+        pendingReplyId = m.id;
+        pendingReplyText = snippetOf(m);
+        pendingReplyName = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
+        barMode = "reply";
+        tvReplyText.setText("↩ " + pendingReplyName + ": " + pendingReplyText);
+        llReplyBar.setVisibility(View.VISIBLE);
+        etMessage.requestFocus();
+    }
+
+    private void startEdit(PikApi.MsgItem m) {
+        pendingEditId = m.id;
+        barMode = "edit";
+        tvReplyText.setText("✏ Изменение: " + snippetOf(m));
+        llReplyBar.setVisibility(View.VISIBLE);
+        etMessage.setText(m.text == null ? "" : m.text);
+        etMessage.requestFocus();
+    }
+
+    private void cancelBar() {
+        pendingReplyId = "";
+        pendingReplyText = "";
+        pendingReplyName = "";
+        pendingEditId = "";
+        barMode = "";
+        llReplyBar.setVisibility(View.GONE);
+    }
+
+    private void showMsgMenu(final PikApi.MsgItem m) {
+        List<String> items = new ArrayList<>();
+        items.add("Ответить");
+        if (m.mine) items.add("Изменить");
+        if (m.mine) items.add("Удалить");
+        new AlertDialog.Builder(this)
+                .setTitle("Сообщение")
+                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+                    String what = items.get(which);
+                    if ("Ответить".equals(what)) setReply(m);
+                    else if ("Изменить".equals(what)) startEdit(m);
+                    else confirmDelete(m);
+                })
+                .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -246,6 +310,8 @@ public class ChatActivity extends AppCompatActivity {
             if (path != null) new File(path).delete();
             return;
         }
+        final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
+        cancelBar();
         new Thread(() -> {
             try {
                 File f = new File(path);
@@ -256,7 +322,7 @@ public class ChatActivity extends AppCompatActivity {
                 f.delete();
                 if (read <= 0) return;
                 String b64 = Base64.getEncoder().encodeToString(buf);
-                sendOut("", null, b64, null, null, null, null);
+                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm);
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -504,11 +570,15 @@ public class ChatActivity extends AppCompatActivity {
                 .show();
     }
 
-    // единая отправка: текст/фото/голос/аудио/опрос — с мгновенным локальным появлением
+    // единая отправка: текст/фото/голос/аудио/опрос/ответ — с мгновенным локальным появлением
     private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) {
+        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, "", "", "");
+    }
+
+    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName) {
         new Thread(() -> {
             try {
-                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions);
+                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName);
                 PikApi.MsgItem local = new PikApi.MsgItem();
                 local.id = key;
                 local.senderId = PikApi.myUid;
@@ -521,6 +591,9 @@ public class ChatActivity extends AppCompatActivity {
                 local.audioName = audioName == null ? "" : audioName;
                 local.pollQuestion = pollQuestion == null ? "" : pollQuestion;
                 if (pollOptions != null) local.pollOptions = new ArrayList<>(pollOptions);
+                local.replyToId = replyId == null ? "" : replyId;
+                local.replyToText = replyText == null ? "" : replyText;
+                local.replyToName = replyName == null ? "" : replyName;
                 local.createdAt = System.currentTimeMillis();
                 local.mine = true;
                 synchronized (messages) {
@@ -545,15 +618,47 @@ public class ChatActivity extends AppCompatActivity {
 
     private void send() {
         String text = etMessage.getText().toString().trim();
+        // режим правки: ➤ сохраняет текст вместо отправки нового
+        if ("edit".equals(barMode)) {
+            if (pendingEditId.isEmpty()) { cancelBar(); return; }
+            if (text.isEmpty()) {
+                Toast.makeText(this, "Пусто — нечего сохранять", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final String id = pendingEditId;
+            cancelBar();
+            etMessage.setText("");
+            editOut(id, text);
+            return;
+        }
         if (text.isEmpty() && pendingImages.isEmpty() && pendingAudio == null) return;
         final List<String> imgs = new ArrayList<>(pendingImages);
         final String au = pendingAudio, auName = pendingAudioName;
+        final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
         etMessage.setText("");
         pendingImages.clear();
         pendingAudio = null;
         pendingAudioName = "";
+        cancelBar();
         updateAttachmentHint();
-        sendOut(text, imgs, null, au, auName, null, null);
+        sendOut(text, imgs, null, au, auName, null, null, rid, rtx, rnm);
+    }
+
+    // сохранение правки: локально и на сервере
+    private void editOut(final String msgId, final String newText) {
+        new Thread(() -> {
+            try {
+                PikApi.editMessage(chatId, msgId, newText);
+                synchronized (messages) {
+                    for (PikApi.MsgItem mm : messages) {
+                        if (mm.id.equals(msgId)) { mm.text = newText; mm.edited = true; break; }
+                    }
+                }
+                postUpdate();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка правки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -579,6 +684,19 @@ public class ChatActivity extends AppCompatActivity {
             tvSender.setText(m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName));
             tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
             bubble.addView(tvSender);
+
+            // цитата ответа
+            if (m.replyToId != null && !m.replyToId.isEmpty()) {
+                TextView tvQuote = new TextView(ChatActivity.this);
+                String nm = (m.replyToName == null || m.replyToName.isEmpty()) ? "" : m.replyToName + ": ";
+                tvQuote.setText("↩ " + nm + (m.replyToText == null ? "" : m.replyToText));
+                tvQuote.setTextColor(0xFF6B8CB8);
+                tvQuote.setTextSize(12);
+                tvQuote.setMaxLines(2);
+                tvQuote.setBackgroundColor(0x33D9E7F7);
+                tvQuote.setPadding(10, 6, 10, 6);
+                bubble.addView(tvQuote);
+            }
 
             if (m.voice != null && !m.voice.isEmpty()) {
                 Button btnVoice = new Button(ChatActivity.this);
@@ -657,7 +775,8 @@ public class ChatActivity extends AppCompatActivity {
             }
             if (m.text != null && !m.text.isEmpty()) {
                 TextView tvText = new TextView(ChatActivity.this);
-                tvText.setText(m.text); tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
+                tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
+                tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
                 bubble.addView(tvText);
             }
 
@@ -667,7 +786,7 @@ public class ChatActivity extends AppCompatActivity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 bp.setMargins(120, 0, 0, 0);
                 row.addView(bubble, bp);
-                bubble.setOnLongClickListener(v -> { confirmDelete(m); return true; });
+                bubble.setOnLongClickListener(v -> { showMsgMenu(m); return true; });
             } else {
                 Bitmap av = PikApi.decodeBase64Image(m.avatar);
                 if (av != null) {
@@ -683,6 +802,7 @@ public class ChatActivity extends AppCompatActivity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 bp.setMargins(0, 0, 120, 0);
                 row.addView(bubble, bp);
+                bubble.setOnLongClickListener(v -> { showMsgMenu(m); return true; });
             }
 
             outer.addView(row);
