@@ -46,6 +46,7 @@ public class PikApi {
     public static class ChatItem {
         public String id = "";
         public String title = "";
+        public String avatar = "";
         public String lastText = "";
         public String lastSender = "";
         public long updatedAt = 0;
@@ -56,6 +57,7 @@ public class PikApi {
         public String id = "";
         public String senderId = "";
         public String senderName = "";
+        public String avatar = "";
         public String text = "";
         public String image = "";
         public long createdAt = 0;
@@ -247,6 +249,7 @@ public class PikApi {
             if (c.members.size() >= 2) {
                 String other = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
                 c.title = cachedName(other);
+                c.avatar = cachedUserAvatar(other);
             } else {
                 c.title = "Чат";
             }
@@ -335,6 +338,7 @@ public class PikApi {
             m.id = id;
             m.senderId = f.optString("senderId", "");
             m.senderName = cachedName(m.senderId);
+            m.avatar = cachedUserAvatar(m.senderId);
             m.text = f.optString("text", "");
             m.image = f.optString("image", "");
             m.createdAt = f.optLong("createdAt");
