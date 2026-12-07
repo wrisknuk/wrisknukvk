@@ -6,6 +6,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
@@ -22,6 +26,8 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -39,6 +45,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
@@ -47,12 +54,15 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_CHANNEL_AVATAR = 104;
     private static final int REQ_CHANNEL_AUDIO = 401;
     private static final int REQ_VIDEO = 402;
+    private static final int REQ_STORY_PHOTO = 403;
+    private static final int REQ_STORY_VIDEO = 404;
     private static final int REQ_MIC = 301;
     private static final int MAX_PHOTOS = 6;
     private static final long MAX_AUDIO_BYTES = 6L * 1024 * 1024; // 6 МБ
     // видео ограничено 7 МБ: base64 раздувает файл в 4/3 раза (~9,3 МБ),
     // а Firebase Realtime Database не принимает строку больше 10 МБ
     private static final long MAX_VIDEO_BYTES = 7L * 1024 * 1024;
+    private static final long MAX_STORY_VIDEO_MS = 7000 + 200; // 7 секунд (+допуск на метаданные)
     private static final String[] REACTIONS = {"👍", "❤️", "🔥", "😂", "😮"};
 
     private DrawerLayout drawer;
@@ -92,6 +102,14 @@ public class MainActivity extends AppCompatActivity {
     private boolean currentSubscribed = false;
     private String currentSection = "messages";
     private String prevSection = "messages";
+
+    // истории: строка кружков + просмотр
+    private LinearLayout storiesRow = null;
+    private TextView tvStoryCounter = null;
+    private FrameLayout storyMediaBox = null;
+    private AlertDialog storyDialog = null;
+    private List<PikApi.StoryItem> viewStories = new ArrayList<>();
+    private int viewStoryIdx = 0;
 
     // запись голоса
     private MediaRecorder recorder;
@@ -149,7 +167,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnRefreshChats).setOnClickListener(v -> loadChats());
         findViewById(R.id.btnStartChat).setOnClickListener(v -> startNewChat());
-        findViewById(R.id.btnRefreshRecs).setOnClickListener(v -> loadRecs());
+        findViewById(R.id.btnRefreshRecs).setOnClickListener(v -> { loadRecs(); loadStories(); });
         findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
@@ -221,6 +239,9 @@ public class MainActivity extends AppCompatActivity {
             return true;
         });
 
+        // кружки историй: header ListView «Новостей» — до первого setAdapter
+        buildStoriesHeader();
+
         buildAboutView();
         clearPending();
         updateHeaderInfo();
@@ -288,6 +309,316 @@ public class MainActivity extends AppCompatActivity {
         return tv;
     }
 
+    // ===================== ИСТОРИИ =====================
+
+    // строка кружков как header ListView новостей — XML не трогаем
+    private void buildStoriesHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setBackgroundColor(0xFFFFFFFF);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        storiesRow = new LinearLayout(this);
+        storiesRow.setOrientation(LinearLayout.HORIZONTAL);
+        storiesRow.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        storiesRow.setPadding(pad, pad, pad, pad);
+        hs.addView(storiesRow);
+        header.addView(hs);
+        lvRecs.addHeaderView(header, null, false);
+    }
+
+    private boolean isStoryViewed(String id) {
+        return getSharedPreferences("wk_stories", MODE_PRIVATE).getBoolean(id, false);
+    }
+
+    private void markStoryViewed(String id) {
+        getSharedPreferences("wk_stories", MODE_PRIVATE).edit().putBoolean(id, true).apply();
+    }
+
+    private void loadStories() {
+        new Thread(() -> {
+            try {
+                List<PikApi.StoryItem> all = PikApi.loadStoryIndex();
+                Collections.sort(all, (a, b) -> Long.compare(b.createdAt, a.createdAt));
+                // группируем по автору: первый в группе — самая свежая история
+                final java.util.Map<String, List<PikApi.StoryItem>> byAuthor = new java.util.LinkedHashMap<>();
+                for (PikApi.StoryItem s : all) {
+                    List<PikApi.StoryItem> lst = byAuthor.get(s.authorId);
+                    if (lst == null) { lst = new ArrayList<>(); byAuthor.put(s.authorId, lst); }
+                    lst.add(s);
+                }
+                runOnUiThread(() -> renderStoriesRow(byAuthor));
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Истории: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void renderStoriesRow(java.util.Map<String, List<PikApi.StoryItem>> byAuthor) {
+        if (storiesRow == null) return;
+        float den = getResources().getDisplayMetrics().density;
+        int sz = (int) (64 * den);
+        storiesRow.removeAllViews();
+
+        // первый кружок — «+ История»
+        ImageView ivPlus = new ImageView(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.setMargins(0, 0, (int) (20 * den), 0);
+        ivPlus.setLayoutParams(lp);
+        ivPlus.setImageBitmap(plusCircle());
+        ivPlus.setOnClickListener(v -> showStorySourceDialog());
+        storiesRow.addView(ivPlus);
+
+        for (final java.util.Map.Entry<String, List<PikApi.StoryItem>> e : byAuthor.entrySet()) {
+            boolean unviewed = false;
+            for (PikApi.StoryItem s : e.getValue()) {
+                if (!isStoryViewed(s.id)) { unviewed = true; break; }
+            }
+            final Bitmap circle = storyCircle(e.getKey(), unviewed);
+            String nm = e.getValue().get(0).authorName;
+            if (nm == null || nm.isEmpty()) nm = PikApi.nameOf(e.getKey());
+            final String authorName = (nm == null || nm.isEmpty()) ? "История" : nm;
+            ImageView iv = new ImageView(this);
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(sz, sz);
+            lp2.setMargins(0, 0, (int) (20 * den), 0);
+            iv.setLayoutParams(lp2);
+            iv.setImageBitmap(circle);
+            iv.setOnClickListener(v -> openStoriesForAuthor(e.getKey(), authorName, e.getValue()));
+            storiesRow.addView(iv);
+        }
+    }
+
+    // круглая маска аватара + кольцо: синее — есть непросмотренные, серое — всё просмотрено
+    private Bitmap storyCircle(String uid, boolean hasUnviewed) {
+        String key = "st_" + uid + (hasUnviewed ? "_1" : "_0");
+        Bitmap b = bmpCache.get(key);
+        if (b != null) return b;
+        int size = 96;
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Bitmap av = PikApi.decodeBase64Image(PikApi.avatarOf(uid));
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (av != null) {
+            Bitmap scaled = Bitmap.createScaledBitmap(av, size, size, true);
+            fill.setShader(new BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        } else {
+            fill.setColor(0xFF5181B8);
+        }
+        c.drawCircle(size / 2f, size / 2f, size / 2f - 6, fill);
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(6);
+        ring.setColor(hasUnviewed ? 0xFF5181B8 : 0xFFB0B0B0);
+        c.drawCircle(size / 2f, size / 2f, size / 2f - 3, ring);
+        if (bmpCache.size() > 200) bmpCache.clear();
+        bmpCache.put(key, out);
+        return out;
+    }
+
+    private Bitmap plusCircle() {
+        int size = 96;
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(0xFFE5EBF1);
+        c.drawCircle(size / 2f, size / 2f, size / 2f, fill);
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setColor(0xFF5181B8);
+        text.setTextSize(52);
+        text.setTextAlign(Paint.Align.CENTER);
+        int yPos = (int) ((size / 2f) - ((text.descent() + text.ascent()) / 2));
+        c.drawText("＋", size / 2f, yPos, text);
+        return out;
+    }
+
+    private void showStorySourceDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Новая история")
+                .setItems(new CharSequence[]{"Фото", "Видео (до 7 сек)"}, (d, which) -> {
+                    if (which == 0) {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.setType("image/*");
+                        startActivityForResult(Intent.createChooser(i, "Выберите фото"), REQ_STORY_PHOTO);
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.setType("video/*");
+                        startActivityForResult(Intent.createChooser(i, "Выберите видео (до 7 секунд)"), REQ_STORY_VIDEO);
+                    }
+                })
+                .show();
+    }
+
+    // публикация фото-истории: пережимаем до 720px, без ограничений по количеству
+    private void handleStoryPhoto(final Uri uri) {
+        new Thread(() -> {
+            try {
+                String b64 = PikApi.compressUriToBase64(this, uri, 720);
+                if (b64.isEmpty()) {
+                    runOnUiThread(() -> Toast.makeText(this, "Не удалось обработать фото", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                PikApi.publishStory("photo", b64, "");
+                runOnUiThread(() -> { Toast.makeText(this, "История опубликована", Toast.LENGTH_SHORT).show(); loadStories(); });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    // публикация видео-истории: строго до 7 секунд и до 7 МБ, миниатюра — первый кадр
+    private void handleStoryVideo(final Uri uri) {
+        new Thread(() -> {
+            try {
+                // проверка длительности по метаданным
+                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                mmr.setDataSource(this, uri);
+                String durS = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                Bitmap frame = null;
+                long ms = 0;
+                try { ms = durS == null ? 0 : Long.parseLong(durS); } catch (NumberFormatException ignored) {}
+                if (ms > MAX_STORY_VIDEO_MS) {
+                    mmr.release();
+                    runOnUiThread(() -> Toast.makeText(this, "Видео дольше 7 секунд — история не подойдёт", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                try { frame = mmr.getFrameAtTime(0); } catch (Exception ignored) {}
+                mmr.release();
+
+                // проверка размера по частям, без загрузки всего в память дважды
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) return;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                long total = 0;
+                boolean tooBig = false;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_VIDEO_BYTES) { tooBig = true; break; }
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                if (tooBig) {
+                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — история не подойдёт", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                String thumb = "";
+                if (frame != null) {
+                    int w = frame.getWidth(), h = frame.getHeight();
+                    if (Math.max(w, h) > 360) {
+                        float scale = 360f / Math.max(w, h);
+                        frame = Bitmap.createScaledBitmap(frame, Math.round(w * scale), Math.round(h * scale), true);
+                    }
+                    ByteArrayOutputStream tb = new ByteArrayOutputStream();
+                    frame.compress(Bitmap.CompressFormat.JPEG, 60, tb);
+                    thumb = Base64.encodeToString(tb.toByteArray(), Base64.DEFAULT);
+                }
+                PikApi.publishStory("video", Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT), thumb);
+                runOnUiThread(() -> { Toast.makeText(this, "История опубликована", Toast.LENGTH_SHORT).show(); loadStories(); });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка истории: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    // просмотр историй автора: тап по экрану — следующая, в конце — закрытие
+    private void openStoriesForAuthor(final String authorName, final List<PikApi.StoryItem> items) {
+        viewStories = new ArrayList<>(items);
+        viewStoryIdx = 0;
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(authorName)
+                .setPositiveButton("Закрыть", null)
+                .setOnDismissListener(d -> {
+                    storyDialog = null;
+                    storyMediaBox = null;
+                    tvStoryCounter = null;
+                })
+                .create();
+        storyDialog = dlg;
+        float den = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (12 * den), (int) (12 * den), (int) (12 * den), (int) (12 * den));
+        box.setBackgroundColor(0xFF101418);
+        tvStoryCounter = new TextView(this);
+        tvStoryCounter.setTextColor(0xFFFFFFFF);
+        tvStoryCounter.setTextSize(13);
+        box.addView(tvStoryCounter);
+        storyMediaBox = new FrameLayout(this);
+        storyMediaBox.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (420 * den)));
+        box.addView(storyMediaBox);
+        TextView hint = new TextView(this);
+        hint.setText("Тап по экрану — следующая история");
+        hint.setTextColor(0xFF999999);
+        hint.setTextSize(12);
+        hint.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(hint);
+        dlg.setView(box);
+        dlg.show();
+        renderCurrentStory();
+    }
+
+    private void renderCurrentStory() {
+        if (storyDialog == null || storyMediaBox == null) return;
+        if (viewStoryIdx >= viewStories.size()) { storyDialog.dismiss(); return; }
+        final PikApi.StoryItem s = viewStories.get(viewStoryIdx);
+        markStoryViewed(s.id);
+        if (tvStoryCounter != null) tvStoryCounter.setText((viewStoryIdx + 1) + " / " + viewStories.size());
+        new Thread(() -> {
+            try {
+                final String[] mt = PikApi.loadStoryMedia(s.id);
+                runOnUiThread(() -> {
+                    if (storyMediaBox == null) return;
+                    storyMediaBox.removeAllViews();
+                    if ("video".equals(s.type)) {
+                        try {
+                            File f = new File(getCacheDir(), "story_" + s.id + ".mp4");
+                            FileOutputStream fo = new FileOutputStream(f);
+                            fo.write(Base64.decode(mt[0], Base64.DEFAULT));
+                            fo.close();
+                            VideoView vv = new VideoView(MainActivity.this);
+                            vv.setLayoutParams(new FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                            vv.setVideoPath(f.getAbsolutePath());
+                            vv.setOnCompletionListener(mp -> advanceStory());
+                            vv.setOnClickListener(v -> advanceStory());
+                            storyMediaBox.addView(vv);
+                            vv.start();
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                            advanceStory();
+                        }
+                    } else {
+                        Bitmap bmp = PikApi.decodeBase64Image(mt[0]);
+                        if (bmp == null && mt[1] != null && !mt[1].isEmpty()) bmp = PikApi.decodeBase64Image(mt[1]);
+                        if (bmp == null) { advanceStory(); return; }
+                        ImageView iv = new ImageView(MainActivity.this);
+                        iv.setImageBitmap(bmp);
+                        iv.setAdjustViewBounds(true);
+                        iv.setOnClickListener(v -> advanceStory());
+                        storyMediaBox.addView(iv);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "История: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    advanceStory();
+                });
+            }
+        }).start();
+    }
+
+    private void advanceStory() {
+        runOnUiThread(() -> {
+            if (storyDialog == null) return;
+            viewStoryIdx++;
+            if (viewStoryIdx >= viewStories.size()) { storyDialog.dismiss(); return; }
+            renderCurrentStory();
+        });
+    }
+
     private void showEditProfileDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -352,7 +683,7 @@ public class MainActivity extends AppCompatActivity {
         showOnly(sec);
         if ("profile".equals(sec)) { tvTopTitle.setText("Моя страница"); loadWall(); }
         else if ("messages".equals(sec)) { tvTopTitle.setText("Сообщения"); loadChats(); }
-        else if ("recs".equals(sec)) { tvTopTitle.setText("Новости"); loadRecs(); }
+        else if ("recs".equals(sec)) { tvTopTitle.setText("Новости"); loadRecs(); loadStories(); }
         else if ("channels".equals(sec)) { tvTopTitle.setText("Каналы"); showChannelList(); }
         else if ("about".equals(sec)) { tvTopTitle.setText("О нас"); }
     }
@@ -475,1107 +806,4 @@ public class MainActivity extends AppCompatActivity {
             PikApi.ChatItem c = getItem(position);
             LinearLayout row = new LinearLayout(MainActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(12, 10, 12, 10);
-            row.setBackgroundColor(0xFFFFFFFF);
-
-            ImageView iv = new ImageView(MainActivity.this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
-            lp.setMargins(0, 0, 16, 0);
-            iv.setLayoutParams(lp);
-            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
-            if (bmp != null) {
-                iv.setImageBitmap(bmp);
-                iv.setBackgroundColor(0xFFEDEDED);
-            } else {
-                iv.setBackgroundColor(0xFF5181B8);
-            }
-            row.addView(iv);
-
-            LinearLayout texts = new LinearLayout(MainActivity.this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            TextView tvName = new TextView(MainActivity.this);
-            tvName.setText(c.title == null || c.title.isEmpty() ? "Чат" : c.title);
-            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
-            texts.addView(tvName);
-            TextView tvLast = new TextView(MainActivity.this);
-            String last = c.lastText == null ? "" : c.lastText;
-            if (c.lastSender != null && c.lastSender.equals(PikApi.myUid) && !last.isEmpty()) last = "Вы: " + last;
-            tvLast.setText(last);
-            tvLast.setTextColor(0xFF777777); tvLast.setTextSize(12);
-            texts.addView(tvLast);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-
-            TextView tvTime = new TextView(MainActivity.this);
-            tvTime.setText(PikApi.formatStamp(c.updatedAt));
-            tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
-            row.addView(tvTime);
-            return row;
-        }
-    }
-
-    private class ChannelListAdapter extends ArrayAdapter<PikApi.ChannelItem> {
-        ChannelListAdapter(List<PikApi.ChannelItem> items) { super(MainActivity.this, 0, items); }
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            PikApi.ChannelItem c = getItem(position);
-            LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(12, 10, 12, 10);
-            row.setBackgroundColor(0xFFFFFFFF);
-
-            ImageView iv = new ImageView(MainActivity.this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
-            lp.setMargins(0, 0, 16, 0);
-            iv.setLayoutParams(lp);
-            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
-            if (bmp != null) {
-                iv.setImageBitmap(bmp);
-                iv.setBackgroundColor(0xFFEDEDED);
-            } else {
-                iv.setBackgroundColor(0xFF5181B8);
-            }
-            row.addView(iv);
-
-            LinearLayout texts = new LinearLayout(MainActivity.this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            TextView tvName = new TextView(MainActivity.this);
-            String nm = c.name.isEmpty() ? "Канал" : c.name;
-            if (c.handle != null && !c.handle.isEmpty()) nm += " · @" + c.handle;
-            tvName.setText(nm);
-            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
-            texts.addView(tvName);
-            TextView tvSub = new TextView(MainActivity.this);
-            String sub = c.about.isEmpty() ? "" : c.about + " · ";
-            sub += "подписчиков: " + c.subscribers;
-            if (c.mine) sub += " · ваш канал";
-            tvSub.setText(sub); tvSub.setTextColor(0xFF777777); tvSub.setTextSize(12);
-            texts.addView(tvSub);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            return row;
-        }
-    }
-
-    private void loadChannels() {
-        new Thread(() -> {
-            try {
-                channels = PikApi.loadChannels();
-                runOnUiThread(() -> lvChannels.setAdapter(new ChannelListAdapter(channels)));
-            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-        }).start();
-    }
-
-    private void loadChannelPosts() {
-        if (currentChannelId == null) return;
-        final String ch = currentChannelId;
-        new Thread(() -> {
-            try {
-                List<PikApi.PostItem> posts = PikApi.loadChannelPosts(ch);
-                enrichPosts(posts);
-                runOnUiThread(() -> {
-                    if (ch.equals(currentChannelId)) {
-                        channelPostsAdapter = new PostAdapter(posts);
-                        lvChannels.setAdapter(channelPostsAdapter);
-                    }
-                });
-            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка канала: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-        }).start();
-    }
-
-    // scope реакций и опросов: канальные посты — channelId, посты стены — uid автора
-    private String scopeOf(PikApi.PostItem p) {
-        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) return p.channelId;
-        if (p.authorId != null && !p.authorId.isEmpty()) return p.authorId;
-        return "";
-    }
-
-    // один GET на scope (канал или автора) для реакций + один для голосов, вместо запроса на каждый пост
-    private void enrichPosts(List<PikApi.PostItem> posts) {
-        java.util.Map<String, java.util.Map<String, PikApi.ReactionInfo>> reactsByScope = new java.util.HashMap<>();
-        java.util.Map<String, java.util.Map<String, java.util.Map<Integer, Integer>>> votesByScope = new java.util.HashMap<>();
-        java.util.Map<String, java.util.Map<String, Integer>> myVotesByScope = new java.util.HashMap<>();
-        for (PikApi.PostItem p : posts) {
-            String scope = scopeOf(p);
-            if (scope.isEmpty()) continue;
-            try {
-                if (!reactsByScope.containsKey(scope)) {
-                    reactsByScope.put(scope, PikApi.loadAllReactions(scope));
-                }
-            } catch (Exception ignored) { reactsByScope.put(scope, new java.util.HashMap<>()); }
-            try {
-                if (!votesByScope.containsKey(scope)) {
-                    votesByScope.put(scope, PikApi.loadAllPollVotes(scope));
-                    myVotesByScope.put(scope, PikApi.loadMyPollVotes(scope));
-                }
-            } catch (Exception ignored) {
-                votesByScope.put(scope, new java.util.HashMap<>());
-                myVotesByScope.put(scope, new java.util.HashMap<>());
-            }
-        }
-        for (PikApi.PostItem p : posts) {
-            String scope = scopeOf(p);
-            if (scope.isEmpty()) continue;
-            java.util.Map<String, PikApi.ReactionInfo> rr = reactsByScope.get(scope);
-            if (rr != null) {
-                PikApi.ReactionInfo ri = rr.get(p.id);
-                if (ri != null) { p.reactionCounts = ri.counts; p.myReaction = ri.mine; }
-            }
-            java.util.Map<String, java.util.Map<Integer, Integer>> vv = votesByScope.get(scope);
-            if (vv != null) {
-                java.util.Map<Integer, Integer> c = vv.get(p.id);
-                if (c != null) p.pollCounts = c;
-            }
-            java.util.Map<String, Integer> mv = myVotesByScope.get(scope);
-            if (mv != null && mv.containsKey(p.id)) p.myPollVote = mv.get(p.id);
-        }
-    }
-
-    // перезагрузить тот список, где пользователь сейчас
-    private void reloadCurrentList() {
-        if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
-        else if ("recs".equals(currentSection)) loadRecs();
-        else if ("profile".equals(currentSection)) loadWall();
-        else if ("user".equals(currentSection)) {
-            // чужой профиль перезагружаем через openOtherProfile, свой — через loadWall
-            openOtherProfile(lastViewedUid != null ? lastViewedUid : PikApi.myUid);
-        }
-    }
-
-    private void showCreateChannelDialog() {
-        final EditText etName = new EditText(this);
-        etName.setHint("Название канала");
-        final EditText etHandle = new EditText(this);
-        etHandle.setHint("Ник канала, например news (необязательно)");
-        final EditText etAbout = new EditText(this);
-        etAbout.setHint("Описание (необязательно)");
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 0);
-        box.addView(etName);
-        box.addView(etHandle);
-        box.addView(etAbout);
-        new AlertDialog.Builder(this)
-                .setTitle("Создать канал")
-                .setView(box)
-                .setPositiveButton("Создать", (d, w) -> {
-                    final String name = etName.getText().toString().trim();
-                    if (name.isEmpty()) { Toast.makeText(this, "Введите название", Toast.LENGTH_SHORT).show(); return; }
-                    final String about = etAbout.getText().toString().trim();
-                    final String handle = etHandle.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
-                    new Thread(() -> {
-                        try {
-                            PikApi.createChannel(name, about, handle);
-                            runOnUiThread(() -> { Toast.makeText(this, "Канал создан", Toast.LENGTH_SHORT).show(); loadChannels(); });
-                        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-                    }).start();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    private void showChannelSettingsDialog(final PikApi.ChannelItem c) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 0);
-
-        ImageView ivPreview = new ImageView(this);
-        ivPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        ivPreview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300));
-        Bitmap cur = PikApi.decodeBase64Image(c.avatar);
-        if (cur != null) ivPreview.setImageBitmap(cur); else ivPreview.setBackgroundColor(0xFF5181B8);
-        box.addView(ivPreview);
-        Button btnPhoto = new Button(this);
-        btnPhoto.setText("Фото канала");
-        btnPhoto.setOnClickListener(v -> {
-            pendingAvatarChannelId = c.id;
-            pickImage(REQ_CHANNEL_AVATAR);
-        });
-        box.addView(btnPhoto);
-
-        final EditText etName = new EditText(this);
-        etName.setHint("Название канала");
-        etName.setText(c.name);
-        box.addView(etName);
-        final EditText etHandle = new EditText(this);
-        etHandle.setHint("Ник канала (@…), пусто — убрать ник");
-        etHandle.setText(c.handle == null ? "" : c.handle);
-        box.addView(etHandle);
-        final EditText etAbout = new EditText(this);
-        etAbout.setHint("Описание");
-        etAbout.setText(c.about);
-        box.addView(etAbout);
-        new AlertDialog.Builder(this)
-                .setTitle("Настройки канала")
-                .setView(box)
-                .setPositiveButton("Сохранить", (d, w) -> {
-                    final String name = etName.getText().toString().trim();
-                    final String about = etAbout.getText().toString().trim();
-                    final String handle = etHandle.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
-                    new Thread(() -> {
-                        try {
-                            PikApi.updateChannelHandle(c.id, handle);
-                            PikApi.updateChannelInfo(c.id, name, about);
-                            runOnUiThread(() -> { Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show(); loadChannels(); });
-                        } catch (Exception e) {
-                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
-                        }
-                    }).start();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    // ===================== ЗАГРУЗКИ =====================
-
-    private void loadChats() {
-        new Thread(() -> {
-            try {
-                chats = PikApi.loadChats();
-                runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void loadWall() {
-        new Thread(() -> {
-            try {
-                final List<PikApi.PostItem> posts = PikApi.loadMyWall();
-                enrichPosts(posts);
-                runOnUiThread(() -> {
-                    wallAdapter = new PostAdapter(posts);
-                    lvWall.setAdapter(wallAdapter);
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void loadRecs() {
-        new Thread(() -> {
-            try {
-                final List<PikApi.PostItem> posts = PikApi.loadRecommendations();
-                enrichPosts(posts);
-                runOnUiThread(() -> {
-                    recsAdapter = new PostAdapter(posts);
-                    lvRecs.setAdapter(recsAdapter);
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void startNewChat() {
-        String un = etSearchUser.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
-        if (un.isEmpty()) return;
-        new Thread(() -> {
-            try {
-                final String chatId = PikApi.startDirectChatByUsername(un);
-                runOnUiThread(() -> {
-                    etSearchUser.setText("");
-                    Intent i = new Intent(this, ChatActivity.class);
-                    i.putExtra("chatId", chatId);
-                    i.putExtra("chatTitle", un);
-                    startActivity(i);
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    // ===================== ПУБЛИКАЦИЯ: ОБЩИЕ ВЛОЖЕНИЯ =====================
-
-    private void pickPhotos() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("image/*");
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(Intent.createChooser(intent, "Выберите фото (до 6)"), REQ_CHANNEL_PHOTO);
-    }
-
-    private void pickVideo() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("video/*");
-        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 7 МБ)"), REQ_VIDEO);
-    }
-
-    private String displayName(Uri uri) {
-        try {
-            Cursor c = getContentResolver().query(uri, null, null, null, null);
-            if (c != null) {
-                try {
-                    if (c.moveToFirst()) {
-                        int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        if (idx >= 0) {
-                            String n = c.getString(idx);
-                            if (n != null) return n;
-                        }
-                    }
-                } finally { c.close(); }
-            }
-        } catch (Exception e) {}
-        return "";
-    }
-
-    private String buildAttachSummary() {
-        StringBuilder sb = new StringBuilder();
-        if (!pendingImages.isEmpty()) sb.append("Фото: ").append(pendingImages.size()).append(". ");
-        if (pendingVoice != null) sb.append("Голос приложен. ");
-        if (pendingAudio != null) sb.append("Аудио: ").append(pendingAudioName.isEmpty() ? "файл" : pendingAudioName).append(". ");
-        if (pendingVideo != null) sb.append("Видео приложено. ");
-        if (pendingPollQuestion != null) sb.append("Опрос: ").append(pendingPollQuestion).append(". ");
-        return sb.toString().trim();
-    }
-
-    private void updateAttachHint() {
-        String s = buildAttachSummary();
-        if (s.isEmpty()) {
-            tvWallPhotoState.setVisibility(View.GONE);
-            tvChannelPhotoState.setVisibility(View.GONE);
-        } else {
-            tvWallPhotoState.setText(s);
-            tvWallPhotoState.setVisibility(View.VISIBLE);
-            tvChannelPhotoState.setText(s);
-            tvChannelPhotoState.setVisibility(View.VISIBLE);
-        }
-        if (tvAttachState != null) tvAttachState.setText(s.isEmpty() ? "Вложений нет" : s);
-    }
-
-    private void showAttachMenu() {
-        new AlertDialog.Builder(this)
-                .setTitle("Прикрепить")
-                .setItems(new CharSequence[]{
-                        "Фото (до " + MAX_PHOTOS + ")",
-                        "Аудио (до 6 МБ)",
-                        "Видео (до 7 МБ)",
-                        "Голосовое сообщение",
-                        "Опрос"
-                }, (d, which) -> {
-                    if (which == 0) {
-                        pickPhotos();
-                    } else if (which == 1) {
-                        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                        intent.setType("audio/*");
-                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_CHANNEL_AUDIO);
-                    } else if (which == 2) {
-                        pickVideo();
-                    } else if (which == 3) {
-                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED) {
-                            startRecording();
-                        } else {
-                            ActivityCompat.requestPermissions(this,
-                                    new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-                        }
-                    } else {
-                        showPollDialog();
-                    }
-                })
-                .show();
-    }
-
-    private void showPollDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 0);
-        final EditText etQ = new EditText(this);
-        etQ.setHint("Вопрос");
-        box.addView(etQ);
-        final EditText etOpts = new EditText(this);
-        etOpts.setHint("Варианты, каждый с новой строки\n(от 2 до 6)");
-        etOpts.setMinLines(4);
-        etOpts.setGravity(Gravity.TOP);
-        box.addView(etOpts);
-        new AlertDialog.Builder(this)
-                .setTitle("Опрос к посту")
-                .setView(box)
-                .setPositiveButton("Прикрепить", (d, w) -> {
-                    String q = etQ.getText().toString().trim();
-                    List<String> opts = new ArrayList<>();
-                    for (String s : etOpts.getText().toString().split("\n")) {
-                        String t = s.trim();
-                        if (!t.isEmpty()) opts.add(t);
-                        if (opts.size() >= 6) break;
-                    }
-                    if (q.isEmpty() || opts.size() < 2) {
-                        Toast.makeText(this, "Нужен вопрос и хотя бы 2 варианта", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    pendingPollQuestion = q;
-                    pendingPollOptions = opts;
-                    updateAttachHint();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    private void showChannelPostDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 0);
-
-        tvAttachState = new TextView(this);
-        tvAttachState.setTextSize(12);
-        tvAttachState.setTextColor(0xFF5181B8);
-        tvAttachState.setText(buildAttachSummary().isEmpty() ? "Вложений нет" : buildAttachSummary());
-        box.addView(tvAttachState);
-
-        final EditText etText = new EditText(this);
-        etText.setHint("Текст поста");
-        etText.setMinLines(2);
-        etText.setGravity(Gravity.TOP);
-        box.addView(etText);
-
-        LinearLayout rowBtns = new LinearLayout(this);
-        rowBtns.setOrientation(LinearLayout.HORIZONTAL);
-        btnClipInDialog = new Button(this);
-        btnClipInDialog.setText("📎");
-        btnClipInDialog.setOnClickListener(v -> {
-            if (recording) { stopRecording(true); return; }
-            showAttachMenu();
-        });
-        rowBtns.addView(btnClipInDialog);
-        Button btnPoll = new Button(this);
-        btnPoll.setText("📊");
-        btnPoll.setOnClickListener(v -> showPollDialog());
-        rowBtns.addView(btnPoll);
-        box.addView(rowBtns);
-
-        new AlertDialog.Builder(this)
-                .setTitle("Публикация в канале")
-                .setView(box)
-                .setPositiveButton("Опубликовать", (d, w) -> {
-                    String text = etText.getText().toString().trim();
-                    if (text.isEmpty() && pendingImages.isEmpty() && pendingVoice == null
-                            && pendingAudio == null && pendingVideo == null && pendingPollQuestion == null) {
-                        Toast.makeText(this, "Пусто — нечего публиковать", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    final List<String> imgs = new ArrayList<>(pendingImages);
-                    final String vc = pendingVoice, au = pendingAudio, auName = pendingAudioName;
-                    final String pq = pendingPollQuestion;
-                    final List<String> po = pendingPollOptions;
-                    final String th = pendingThumb;
-                    final String vd = pendingVideo, vdName = pendingVideoName, vdThumb = pendingVideoThumb;
-                    clearPending();
-                    tvAttachState = null;
-                    btnClipInDialog = null;
-                    new Thread(() -> {
-                        try {
-                            PikApi.publishChannelPost(currentChannelId, currentChannelName, text, imgs, vc, au, auName, pq, po, th, vd, vdName, vdThumb);
-                            runOnUiThread(() -> { Toast.makeText(this, "Опубликовано", Toast.LENGTH_SHORT).show(); loadChannelPosts(); });
-                        } catch (Exception e) {
-                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
-                        }
-                    }).start();
-                })
-                .setNegativeButton("Отмена", (d, w) -> {
-                    clearPending();
-                    tvAttachState = null;
-                    btnClipInDialog = null;
-                })
-                .show();
-    }
-
-    private void clearPending() {
-        pendingImages.clear();
-        pendingVoice = null;
-        pendingAudio = null;
-        pendingAudioName = "";
-        pendingThumb = null;
-        pendingVideo = null;
-        pendingVideoName = "";
-        pendingVideoThumb = null;
-        pendingPollQuestion = null;
-        pendingPollOptions = null;
-        tvWallPhotoState.setVisibility(View.GONE);
-        tvChannelPhotoState.setVisibility(View.GONE);
-        updateAttachHint();
-    }
-
-    // ===================== ЗАПИСЬ И ПЛЕЕР =====================
-
-    private void startRecording() {
-        try {
-            File f = new File(getCacheDir(), "voice_" + System.currentTimeMillis() + ".aac");
-            recorder = new MediaRecorder();
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioSamplingRate(16000);
-            recorder.setAudioEncodingBitRate(32000);
-            recorder.setAudioChannels(1);
-            recorder.setMaxDuration(60000);
-            recorder.setOutputFile(f.getAbsolutePath());
-            recorder.prepare();
-            recorder.start();
-            voicePath = f.getAbsolutePath();
-            recording = true;
-            if (btnClipInDialog != null) btnClipInDialog.setText("■");
-            updateAttachHint();
-        } catch (Exception e) {
-            recording = false;
-            if (btnClipInDialog != null) btnClipInDialog.setText("📎");
-            Toast.makeText(this, "Микрофон недоступен: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void stopRecording(boolean sendIt) {
-        if (!recording || recorder == null) return;
-        try { recorder.stop(); } catch (Exception e) { voicePath = null; }
-        try { recorder.release(); } catch (Exception e) {}
-        recorder = null;
-        recording = false;
-        if (btnClipInDialog != null) btnClipInDialog.setText("📎");
-        final String path = voicePath;
-        voicePath = null;
-        if (!sendIt || path == null) {
-            if (path != null) new File(path).delete();
-            return;
-        }
-        new Thread(() -> {
-            try {
-                File f = new File(path);
-                FileInputStream in = new FileInputStream(f);
-                byte[] buf = new byte[(int) f.length()];
-                int read = in.read(buf);
-                in.close();
-                f.delete();
-                if (read <= 0) return;
-                pendingVoice = Base64.encodeToString(buf, Base64.DEFAULT);
-                runOnUiThread(() -> updateAttachHint());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка записи: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void playMedia(String msgId, String b64, String name) {
-        try {
-            stopPlayback();
-            byte[] d = Base64.decode(b64, Base64.DEFAULT);
-            String ext = ".mp3";
-            if (name != null && name.contains(".")) {
-                ext = name.substring(name.lastIndexOf('.'));
-                if (ext.length() > 8) ext = ".mp3";
-            }
-            final File f = new File(getCacheDir(), "play_" + msgId + ext);
-            FileOutputStream fo = new FileOutputStream(f);
-            fo.write(d);
-            fo.close();
-            final MediaPlayer mp = new MediaPlayer();
-            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            player = mp;
-            playingId = msgId;
-            // prepareAsync вместо prepare — UI не замирает на больших файлах
-            mp.setDataSource(f.getAbsolutePath());
-            mp.setOnPreparedListener(p -> p.start());
-            mp.setOnCompletionListener(p -> {
-                playingId = "";
-                p.release();
-                if (player == p) player = null;
-            });
-            mp.prepareAsync();
-        } catch (Exception e) {
-            Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void stopPlayback() {
-        if (player == null) return;
-        try { player.stop(); } catch (Exception e) {}
-        try { player.release(); } catch (Exception e) {}
-        player = null;
-        playingId = "";
-    }
-
-    @Override
-    protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); }
-    @Override
-    protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
-
-    // ===================== ВЫБОР ФАЙЛОВ =====================
-
-    private void pickImage(int requestCode) {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("image/*");
-        startActivityForResult(Intent.createChooser(intent, "Выберите фото"), requestCode);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
-        if (requestCode == REQ_AVATAR_PHOTO) {
-            final Uri uri = data.getData();
-            if (uri == null) return;
-            new Thread(() -> {
-                try {
-                    PikApi.updateAvatar(PikApi.compressUriToBase64(this, uri, 400));
-                    runOnUiThread(() -> { updateHeaderInfo(); Toast.makeText(this, "Аватар обновлён", Toast.LENGTH_SHORT).show(); });
-                } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-                }
-            }).start();
-        } else if (requestCode == REQ_CHANNEL_AVATAR) {
-            final String chId = pendingAvatarChannelId;
-            final Uri uri = data.getData();
-            if (uri == null || chId == null) return;
-            new Thread(() -> {
-                try {
-                    PikApi.updateChannelAvatar(chId, PikApi.compressUriToBase64(this, uri, 400));
-                    runOnUiThread(() -> { Toast.makeText(this, "Фото канала обновлено", Toast.LENGTH_SHORT).show(); loadChannels(); });
-                } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-                }
-            }).start();
-        } else if (requestCode == REQ_CHANNEL_PHOTO) {
-            final List<Uri> uris = new ArrayList<>();
-            if (data.getClipData() != null) {
-                ClipData cd = data.getClipData();
-                for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
-            } else if (data.getData() != null) {
-                uris.add(data.getData());
-            }
-            if (uris.isEmpty()) return;
-            new Thread(() -> {
-                for (Uri u : uris) {
-                    if (pendingImages.size() >= MAX_PHOTOS) break;
-                    String[] ft = PikApi.compressPost(this, u);
-                    if (ft[0].isEmpty()) continue;
-                    if (pendingImages.isEmpty()) pendingThumb = ft[1];
-                    pendingImages.add(ft[0]);
-                }
-                runOnUiThread(() -> updateAttachHint());
-            }).start();
-        } else if (requestCode == REQ_CHANNEL_AUDIO) {
-            handleAudioPick(data.getData());
-        } else if (requestCode == REQ_VIDEO) {
-            handleVideoPick(data.getData());
-        }
-    }
-
-    private void handleAudioPick(final Uri uri) {
-        new Thread(() -> {
-            try {
-                InputStream in = getContentResolver().openInputStream(uri);
-                if (in == null) return;
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                long total = 0;
-                boolean tooBig = false;
-                while ((n = in.read(buf)) > 0) {
-                    total += n;
-                    if (total > MAX_AUDIO_BYTES) { tooBig = true; break; }
-                    bos.write(buf, 0, n);
-                }
-                in.close();
-                if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
-                    return;
-                }
-                pendingAudio = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
-                pendingAudioName = displayName(uri);
-                runOnUiThread(() -> updateAttachHint());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка аудио: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    // видео: читаем по частям с проверкой лимита, base64 — через нативный код,
-    // миниатюру берём первым кадром и пережимаем до 360px
-    private void handleVideoPick(final Uri uri) {
-        new Thread(() -> {
-            try {
-                InputStream in = getContentResolver().openInputStream(uri);
-                if (in == null) return;
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                long total = 0;
-                boolean tooBig = false;
-                while ((n = in.read(buf)) > 0) {
-                    total += n;
-                    if (total > MAX_VIDEO_BYTES) { tooBig = true; break; }
-                    bos.write(buf, 0, n);
-                }
-                in.close();
-                if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — выберите покороче или обрежьте", Toast.LENGTH_SHORT).show());
-                    return;
-                }
-                String thumb = "";
-                try {
-                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-                    mmr.setDataSource(this, uri);
-                    Bitmap frame = mmr.getFrameAtTime(0);
-                    mmr.release();
-                    if (frame != null) {
-                        int w = frame.getWidth(), h = frame.getHeight();
-                        if (Math.max(w, h) > 360) {
-                            float scale = 360f / Math.max(w, h);
-                            frame = Bitmap.createScaledBitmap(frame, Math.round(w * scale), Math.round(h * scale), true);
-                        }
-                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
-                        frame.compress(Bitmap.CompressFormat.JPEG, 60, tb);
-                        thumb = Base64.encodeToString(tb.toByteArray(), Base64.DEFAULT);
-                    }
-                } catch (Exception ignored) {}
-                final String th = thumb;
-                pendingVideo = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
-                pendingVideoName = displayName(uri);
-                pendingVideoThumb = th;
-                runOnUiThread(() -> updateAttachHint());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_MIC && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startRecording();
-        }
-    }
-
-    // ===================== ВЗАИМОДЕЙСТВИЯ С ПОСТАМИ =====================
-
-    private void toggleReactionFor(final PikApi.PostItem p, final String emoji) {
-        final String scope = scopeOf(p);
-        if (scope.isEmpty()) return;
-        new Thread(() -> {
-            try {
-                PikApi.toggleReaction(scope, p.id, emoji);
-                runOnUiThread(() -> reloadCurrentList());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void votePost(final PikApi.PostItem p, final int optIdx) {
-        final String scope = scopeOf(p);
-        if (scope.isEmpty()) return;
-        new Thread(() -> {
-            try {
-                PikApi.votePoll(scope, p.id, optIdx);
-                runOnUiThread(() -> reloadCurrentList());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    private void showPostMenu(final PikApi.PostItem p) {
-        List<String> items = new ArrayList<>();
-        boolean mine = p.authorId != null && p.authorId.equals(PikApi.myUid);
-        if (!p.isChannel && p.authorId != null && !p.authorId.isEmpty() && !p.authorId.equals(PikApi.myUid)) {
-            items.add("Открыть профиль автора");
-        }
-        if (mine || (p.isChannel && currentChannelId != null && currentChannelId.equals(p.channelId))) {
-            items.add("Удалить");
-        }
-        if (items.isEmpty()) return;
-        new AlertDialog.Builder(this)
-                .setTitle("Пост")
-                .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
-                    String what = items.get(which);
-                    if ("Открыть профиль автора".equals(what)) openOtherProfile(p.authorId);
-                    else if ("Удалить".equals(what)) confirmDeletePost(p);
-                })
-                .show();
-    }
-
-    private void confirmDeletePost(final PikApi.PostItem p) {
-        new AlertDialog.Builder(this)
-                .setTitle("Удалить пост?")
-                .setMessage("Пост будет удалён безвозвратно.")
-                .setPositiveButton("Удалить", (d, w) -> {
-                    new Thread(() -> {
-                        try {
-                            if (p.isChannel) PikApi.deleteChannelPost(p.channelId, p.id);
-                            else PikApi.deleteWallPost(p.id);
-                            runOnUiThread(() -> reloadCurrentList());
-                        } catch (Exception e) {
-                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-                        }
-                    }).start();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    // ===================== КАРТИНКИ: КЕШ И ПРОСМОТР =====================
-
-    private Bitmap cachedFull(String postId, int idx, String b64) {
-        if (b64 == null || b64.isEmpty()) return null;
-        String key = postId + "_" + idx;
-        Bitmap b = bmpCache.get(key);
-        if (b == null) {
-            b = PikApi.decodeBase64Image(b64);
-            if (b != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(key, b); }
-        }
-        return b;
-    }
-
-    private Bitmap cachedThumb(String postId, String thumb, String fallbackFull) {
-        Bitmap t = null;
-        if (thumb != null && !thumb.isEmpty()) {
-            t = bmpCache.get(postId + "_t");
-            if (t == null) {
-                t = PikApi.decodeBase64Image(thumb);
-                if (t != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(postId + "_t", t); }
-            }
-        }
-        if (t == null) t = cachedFull(postId, 0, fallbackFull);
-        return t;
-    }
-
-    private void showFullImage(String b64) {
-        if (b64 == null || b64.isEmpty()) return;
-        Bitmap bmp = PikApi.decodeBase64Image(b64);
-        if (bmp == null) return;
-        ImageView iv = new ImageView(this);
-        iv.setImageBitmap(bmp);
-        iv.setAdjustViewBounds(true);
-        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
-    }
-
-    // ===================== ПРОСМОТР ВИДЕО =====================
-
-    // видео декодируется во временный файл кеша и играет через VideoView;
-    // в память целиком оно не грузится, файл кеша система чистит сама
-    private void playVideoDialog(final PikApi.PostItem p) {
-        if (p.video == null || p.video.isEmpty()) return;
-        Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                byte[] d = Base64.decode(p.video, Base64.DEFAULT);
-                final File f = new File(getCacheDir(), "vid_" + p.id + ".mp4");
-                FileOutputStream fo = new FileOutputStream(f);
-                fo.write(d);
-                fo.close();
-                runOnUiThread(() -> {
-                    VideoView vv = new VideoView(MainActivity.this);
-                    vv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700));
-                    vv.setVideoPath(f.getAbsolutePath());
-                    vv.setMediaController(new android.widget.MediaController(MainActivity.this));
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle(p.videoName == null || p.videoName.isEmpty() ? "Видео" : p.videoName)
-                            .setView(vv)
-                            .setPositiveButton("Закрыть", (d2, w2) -> {
-                                vv.stopPlayback();
-                                f.delete();
-                            })
-                            .show();
-                    vv.start();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
-    }
-
-    // ===================== АДАПТЕР ПОСТОВ =====================
-
-    private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
-        PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            final PikApi.PostItem p = getItem(position);
-            LinearLayout outer = new LinearLayout(MainActivity.this);
-            outer.setOrientation(LinearLayout.VERTICAL);
-            outer.setPadding(12, 8, 12, 8);
-            outer.setBackgroundColor(0xFFFFFFFF);
-
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(16, 12, 16, 12);
-            card.setBackgroundColor(0xFFF5F5F5);
-            card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
-            outer.addView(card);
-
-            // автор: тап по имени/аватару — в канал (для канальных постов) или в профиль автора
-            LinearLayout authorRow = new LinearLayout(MainActivity.this);
-            authorRow.setOrientation(LinearLayout.HORIZONTAL);
-            authorRow.setGravity(Gravity.CENTER_VERTICAL);
-            Bitmap av = PikApi.decodeBase64Image(p.authorAvatar);
-            if (av != null) {
-                ImageView iv = new ImageView(MainActivity.this);
-                iv.setImageBitmap(av);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(72, 72);
-                ap.setMargins(0, 0, 12, 0);
-                iv.setLayoutParams(ap);
-                iv.setOnClickListener(v -> openAuthorOrChannel(p));
-                authorRow.addView(iv);
-            }
-            TextView tvAuthor = new TextView(MainActivity.this);
-            tvAuthor.setText(p.authorTitle == null || p.authorTitle.isEmpty() ? "Автор" : p.authorTitle);
-            tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(14);
-            tvAuthor.setOnClickListener(v -> openAuthorOrChannel(p));
-            authorRow.addView(tvAuthor);
-            card.addView(authorRow);
-
-            // время и дата поста
-            TextView tvTime = new TextView(MainActivity.this);
-            tvTime.setText(PikApi.formatStamp(p.createdAt));
-            tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
-            card.addView(tvTime);
-
-            // видео: миниатюра-кадр с подписью, тап открывает плеер
-            if (p.video != null && !p.video.isEmpty()) {
-                Bitmap vt = (p.videoThumb != null && !p.videoThumb.isEmpty())
-                        ? cachedFull(p.id, 99, p.videoThumb) : null;
-                if (vt != null) {
-                    LinearLayout vidRow = new LinearLayout(MainActivity.this);
-                    vidRow.setOrientation(LinearLayout.VERTICAL);
-                    ImageView iv = new ImageView(MainActivity.this);
-                    iv.setImageBitmap(vt);
-                    iv.setAdjustViewBounds(true);
-                    iv.setMaxHeight(400);
-                    iv.setPadding(0, 4, 0, 4);
-                    iv.setOnClickListener(v -> playVideoDialog(p));
-                    vidRow.addView(iv);
-                    TextView tvVid = new TextView(MainActivity.this);
-                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
-                    tvVid.setText("▶ " + vn);
-                    tvVid.setTextColor(0xFF2A5885); tvVid.setTextSize(13);
-                    tvVid.setOnClickListener(v -> playVideoDialog(p));
-                    vidRow.addView(tvVid);
-                    card.addView(vidRow);
-                } else {
-                    Button btnVideo = new Button(MainActivity.this);
-                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
-                    btnVideo.setText("▶ " + vn);
-                    btnVideo.setTextSize(14);
-                    btnVideo.setOnClickListener(v -> playVideoDialog(p));
-                    card.addView(btnVideo);
-                }
-            }
-
-            // голос
-            if (p.voice != null && !p.voice.isEmpty()) {
-                Button btnVoice = new Button(MainActivity.this);
-                btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
-                btnVoice.setTextSize(16);
-                final String pid = p.id, vb64 = p.voice;
-                btnVoice.setOnClickListener(v -> {
-                    if (pid.equals(playingId)) { stopPlayback(); btnVoice.setText("▶"); }
-                    else { playMedia(pid, vb64, "voice.aac"); btnVoice.setText("■"); }
-                });
-                card.addView(btnVoice);
-            }
-            if (p.audio != null && !p.audio.isEmpty()) {
-                Button btnAudio = new Button(MainActivity.this);
-                String label = (p.audioName == null || p.audioName.isEmpty()) ? "Аудио" : p.audioName;
-                btnAudio.setText((p.id.equals(playingId) ? "■ " : "▶ ") + label);
-                btnAudio.setTextSize(14);
-                final String pid = p.id, ab64 = p.audio, nm = label;
-                btnAudio.setOnClickListener(v -> {
-                    if (pid.equals(playingId)) { stopPlayback(); btnAudio.setText("▶ " + nm); }
-                    else { playMedia(pid, ab64, nm); btnAudio.setText("■ " + nm); }
-                });
-                card.addView(btnAudio);
-            }
-
-            // опрос
-            if (p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null) {
-                TextView tvQ = new TextView(MainActivity.this);
-                tvQ.setText("📊 " + p.pollQuestion);
-                tvQ.setTextColor(0xFF000000); tvQ.setTextSize(15);
-                card.addView(tvQ);
-                for (int i = 0; i < p.pollOptions.size(); i++) {
-                    final int idx = i;
-                    int cnt = 0;
-                    if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
-                    Button ob = new Button(MainActivity.this);
-                    boolean mineVote = p.myPollVote == idx;
-                    ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
-                    ob.setTextSize(14);
-                    ob.setOnClickListener(v -> votePost(p, idx));
-                    card.addView(ob);
-                }
-            }
-
-            // изображения: первое — миниатюра, тап открывает полное
-            if (p.images != null && !p.images.isEmpty()) {
-                Bitmap t = cachedThumb(p.id, p.thumb, p.image);
-                if (t != null) {
-                    ImageView iv = new ImageView(MainActivity.this);
-                    iv.setImageBitmap(t);
-                    iv.setAdjustViewBounds(true);
-                    iv.setMaxHeight(400);
-                    iv.setPadding(0, 4, 0, 4);
-                    final String full = p.image;
-                    iv.setOnClickListener(v -> showFullImage(full));
-                    card.addView(iv);
-                }
-                for (int i = 1; i < p.images.size(); i++) {
-                    Bitmap bmp = cachedFull(p.id, i, p.images.get(i));
-                    if (bmp != null) {
-                        ImageView iv = new ImageView(MainActivity.this);
-                        iv.setImageBitmap(bmp);
-                        iv.setAdjustViewBounds(true);
-                        iv.setMaxHeight(600);
-                        iv.setPadding(0, 4, 0, 4);
-                        final String full = p.images.get(i);
-                        iv.setOnClickListener(v -> showFullImage(full));
-                        card.addView(iv);
-                    }
-                }
-            }
-
-            // текст
-            if (p.text != null && !p.text.isEmpty()) {
-                TextView tvText = new TextView(MainActivity.this);
-                tvText.setText(p.text);
-                tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
-                // ссылки подсвечиваются и открываются браузером по умолчанию
-                Linkify.addLinks(tvText, Linkify.WEB_URLS);
-                tvText.setMovementMethod(LinkMovementMethod.getInstance());
-                tvText.setLinkTextColor(0xFF2A5885);
-                card.addView(tvText);
-            }
-
-            // реакции: в каналах и на стенах
-            LinearLayout reactRow = new LinearLayout(MainActivity.this);
-            reactRow.setOrientation(LinearLayout.HORIZONTAL);
-            for (final String em : REACTIONS) {
-                int cnt = 0;
-                if (p.reactionCounts != null && p.reactionCounts.containsKey(em)) cnt = p.reactionCounts.get(em);
-                Button rb = new Button(MainActivity.this);
-                rb.setText(cnt > 0 ? em + " " + cnt : em);
-                rb.setTextSize(13);
-                rb.setPadding(8, 0, 8, 0);
-                rb.setBackgroundColor(em.equals(p.myReaction) ? 0x33D9E7F7 : 0x00000000);
-                if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
-                else rb.setEnabled(false);
-                reactRow.addView(rb);
-            }
-            card.addView(reactRow);
-
-            return outer;
-        }
-    }
-
-    // тап по автору поста: канальный пост ведёт в канал, обычный — в профиль автора
-    private void openAuthorOrChannel(final PikApi.PostItem p) {
-        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
-            openChannel(p.channelId, p.channelName);
-        } else if (p.authorId != null && !p.authorId.isEmpty()) {
-            openOtherProfile(p.authorId);
-        }
-    }
-}
+           
