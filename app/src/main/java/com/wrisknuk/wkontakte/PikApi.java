@@ -84,6 +84,7 @@ public class PikApi {
         public String name = "";
         public String about = "";
         public String handle = "";
+        public String avatar = "";
         public String adminId = "";
         public String adminName = "";
         public long createdAt = 0;
@@ -420,6 +421,7 @@ public class PikApi {
         c.name = f.optString("name", "");
         c.about = f.optString("about", "");
         c.handle = f.optString("handle", "");
+        c.avatar = f.optString("avatar", "");
         c.adminId = f.optString("adminId", "");
         c.adminName = c.adminId.isEmpty() ? "" : cachedName(c.adminId);
         c.createdAt = f.optLong("createdAt");
@@ -441,7 +443,7 @@ public class PikApi {
         writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, JSONObject.NULL));
     }
 
-    // ===================== НИКИ КАНАЛОВ =====================
+    // ===================== НИКИ И НАСТРОЙКИ КАНАЛОВ =====================
 
     public static boolean isHandleTaken(String handle) throws Exception {
         handle = handle.trim().toLowerCase();
@@ -467,6 +469,16 @@ public class PikApi {
         return id;
     }
 
+    public static void updateChannelInfo(String channelId, String name, String about) throws Exception {
+        JSONObject ch = jsonGet("/channels/" + channelId);
+        if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять канал");
+        JSONObject upd = new JSONObject();
+        if (name != null && !name.isEmpty()) upd.put("name", name);
+        if (about != null) upd.put("about", about);
+        if (upd.length() > 0) writeJson("PATCH", "/channels/" + channelId, upd);
+        channelNames.put(channelId, name == null ? "" : name);
+    }
+
     public static void updateChannelHandle(String channelId, String handle) throws Exception {
         String h = (handle == null) ? "" : handle.trim().toLowerCase();
         JSONObject ch = jsonGet("/channels/" + channelId);
@@ -478,6 +490,12 @@ public class PikApi {
             writeJson("PUT", "/channelHandles/" + h, new JSONObject().put("channelId", channelId));
             writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("handle", h));
         }
+    }
+
+    public static void updateChannelAvatar(String channelId, String b64) throws Exception {
+        JSONObject ch = jsonGet("/channels/" + channelId);
+        if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять фото канала");
+        writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("avatar", b64 == null ? "" : b64));
     }
 
     public static ChannelItem findChannelByHandle(String handle) throws Exception {
@@ -520,6 +538,7 @@ public class PikApi {
             c.name = f.optString("name", "");
             c.about = f.optString("about", "");
             c.handle = f.optString("handle", "");
+            c.avatar = f.optString("avatar", "");
             c.adminId = f.optString("adminId", "");
             c.adminName = cachedName(c.adminId);
             c.createdAt = f.optLong("createdAt");
