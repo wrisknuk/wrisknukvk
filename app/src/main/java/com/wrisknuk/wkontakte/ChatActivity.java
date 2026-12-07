@@ -25,6 +25,8 @@ public class ChatActivity extends AppCompatActivity {
     private ListView lvMessages;
     private EditText etMessage;
     private TextView tvChatPhotoState;
+    private MsgAdapter adapter;
+    private boolean firstLoadDone = false;
     private String pendingChatImage = null;
     private final Handler handler = new Handler();
     private final Runnable poller = new Runnable() {
@@ -37,7 +39,6 @@ public class ChatActivity extends AppCompatActivity {
         setContentView(R.layout.activity_chat);
 
         chatId = getIntent().getStringExtra("chatId");
-        // ДИАГНОСТИКА: имя комнаты в заголовке — чтобы видеть, в одном ли вы чате
         String shownTitle = getIntent().getStringExtra("chatTitle");
         if (shownTitle == null) shownTitle = "Чат";
         ((TextView) findViewById(R.id.tvChatTitle)).setText(shownTitle + " · " + shortId(chatId));
@@ -79,8 +80,34 @@ public class ChatActivity extends AppCompatActivity {
 
     private void refreshMessages() {
         new Thread(() -> {
-            try { List<PikApi.MsgItem> list = PikApi.loadMessages(chatId); runOnUiThread(() -> lvMessages.setAdapter(new MsgAdapter(list))); }
-            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+            try {
+                List<PikApi.MsgItem> list = PikApi.loadMessages(chatId);
+                runOnUiThread(() -> {
+                    // запоминаем, где пользователь, ДО подмены адаптера
+                    int first = lvMessages.getFirstVisiblePosition();
+                    View firstChild = lvMessages.getChildAt(0);
+                    int top = (firstChild == null) ? 0 : firstChild.getTop();
+                    int oldCount = (adapter == null) ? 0 : adapter.getCount();
+                    boolean wasAtBottom = adapter != null && (first + lvMessages.getChildCount()) >= oldCount;
+
+                    adapter = new MsgAdapter(list);
+                    lvMessages.setAdapter(adapter);
+                    int newCount = adapter.getCount();
+                    if (newCount == 0) return;
+
+                    if (!firstLoadDone || wasAtBottom) {
+                        // первое открытие или пользователь был на последнем сообщении — прыгаем вниз к свежему
+                        lvMessages.setSelection(newCount - 1);
+                        firstLoadDone = true;
+                    } else {
+                        // пользователь читает историю — держим его на месте
+                        if (first < newCount) lvMessages.setSelectionFromTop(first, top);
+                        else lvMessages.setSelection(newCount - 1);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
         }).start();
     }
 
