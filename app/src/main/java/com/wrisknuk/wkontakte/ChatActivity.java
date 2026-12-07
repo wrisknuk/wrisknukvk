@@ -72,7 +72,7 @@ public class ChatActivity extends AppCompatActivity {
     private void refreshMessages() {
         new Thread(() -> {
             try { List<PikApi.MsgItem> list = PikApi.loadMessages(chatId); runOnUiThread(() -> lvMessages.setAdapter(new MsgAdapter(list))); }
-            catch (Exception ignored) {}
+            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
         }).start();
     }
 
