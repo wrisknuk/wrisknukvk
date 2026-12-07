@@ -104,7 +104,6 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
 
-        // редактирование профиля: тап по имени или юзернейму на своей странице
         findViewById(R.id.tvProfileName).setOnClickListener(v -> showEditProfileDialog());
         findViewById(R.id.tvProfileUser).setOnClickListener(v -> showEditProfileDialog());
 
@@ -334,6 +333,48 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
+    }
+
+    private class DialogAdapter extends ArrayAdapter<PikApi.ChatItem> {
+        DialogAdapter(List<PikApi.ChatItem> items) { super(MainActivity.this, 0, items); }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            PikApi.ChatItem c = getItem(position);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(12, 10, 12, 10);
+            row.setBackgroundColor(0xFFFFFFFF);
+
+            ImageView iv = new ImageView(MainActivity.this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
+            lp.setMargins(0, 0, 16, 0);
+            iv.setLayoutParams(lp);
+            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
+            if (bmp != null) {
+                iv.setImageBitmap(bmp);
+                iv.setBackgroundColor(0xFFEDEDED);
+            } else {
+                iv.setBackgroundColor(0xFF5181B8); // синий квадрат-заглушка, как у каналов
+            }
+            row.addView(iv);
+
+            LinearLayout texts = new LinearLayout(MainActivity.this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView tvName = new TextView(MainActivity.this);
+            tvName.setText(c.title == null || c.title.isEmpty() ? "Чат" : c.title);
+            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
+            texts.addView(tvName);
+            TextView tvLast = new TextView(MainActivity.this);
+            String last = c.lastText == null ? "" : c.lastText;
+            if (c.lastSender != null && c.lastSender.equals(PikApi.myUid) && !last.isEmpty()) last = "Вы: " + last;
+            tvLast.setText(last);
+            tvLast.setTextColor(0xFF777777); tvLast.setTextSize(12);
+            texts.addView(tvLast);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            return row;
+        }
     }
 
     private class ChannelListAdapter extends ArrayAdapter<PikApi.ChannelItem> {
@@ -583,9 +624,7 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 chats = PikApi.loadChats();
-                List<String> rows = new ArrayList<>();
-                for (PikApi.ChatItem c : chats) rows.add(c.title + "\n" + c.lastText);
-                runOnUiThread(() -> lvDialogs.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows)));
+                runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
             } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
         }).start();
     }
