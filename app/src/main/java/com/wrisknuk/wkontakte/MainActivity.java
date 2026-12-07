@@ -69,7 +69,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState, tvChannelPhotoState;
     private TextView tvOtherName, tvOtherUser, tvOtherStatus;
     private ImageView ivDrawerAvatar, ivProfileAvatar, ivOtherAvatar;
-    private View viewProfile, viewMessages, viewRecs, viewChannels, viewUserProfile, viewAbout;
+    // viewAbout — это ScrollView из разметки, поэтому тип ViewGroup: у View нет addView/removeAllViews
+    private ViewGroup viewAbout;
+    private View viewProfile, viewMessages, viewRecs, viewChannels, viewUserProfile;
     private List<PikApi.ChatItem> chats = new ArrayList<>();
     private List<PikApi.ChannelItem> channels = new ArrayList<>();
     private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
@@ -619,7 +621,6 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    // >>>>>> СЮДА ВСТАВЛЯТЬ ЧАСТЬ 2 <<<<<<
     private void showEditProfileDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
