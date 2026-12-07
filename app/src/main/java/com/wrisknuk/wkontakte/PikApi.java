@@ -17,6 +17,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.MediaType;
@@ -31,6 +33,9 @@ public class PikApi {
     private static final String FIREBASE_API_KEY = "AIzaSyAdMfOvatve4ZhWV4ty3fnWI5IeWjB83CQ";
     private static final String EMAIL_DOMAIN = "@wkontakt.app";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    // пул для параллельной догрузки постов
+    private static final ExecutorService pool = Executors.newFixedThreadPool(6);
 
     // ==== Сессия ====
     public static String idToken = "";
@@ -61,6 +66,7 @@ public class PikApi {
         public String avatar = "";
         public String text = "";
         public String image = "";
+        public String thumb = "";
         public List<String> images = new ArrayList<>();
         public String voice = "";
         public String audio = "";
@@ -87,6 +93,7 @@ public class PikApi {
         public String authorAvatar = "";
         public String text = "";
         public String image = "";
+        public String thumb = "";
         public List<String> images = new ArrayList<>();
         public String voice = "";
         public String audio = "";
@@ -215,7 +222,6 @@ public class PikApi {
             writeJson("PATCH", "/users/" + myUid, new JSONObject().put("name", n).put("username", un));
         }
         if (usernameChanged) {
-            // сначала занимаем новый, потом освобождаем старый
             writeRaw("PUT", "/usernames/" + un, "\"" + myUid + "\"");
             if (!myUsername.isEmpty()) httpDelete("/usernames/" + myUsername);
             myUsername = un;
@@ -250,37 +256,87 @@ public class PikApi {
 
     // ===================== ЧАТЫ =====================
 
+    // Список чатов одним запросом: данные денормализованы в userChats.
+    // Сортировка по updatedAt (убывание): свежий чат сверху, при новом
+    // сообщении чат поднимается.
     public static List<ChatItem> loadChats() throws Exception {
         JSONObject myChats = jsonGet("/userChats/" + myUid);
         List<ChatItem> out = new ArrayList<>();
         Iterator<String> it = myChats.keys();
         while (it.hasNext()) {
             String chatId = it.next();
-            JSONObject f;
-            try { f = jsonGet("/chats/" + chatId); } catch (Exception e) { continue; } // мёртвая запись — пропускаем
-            if (f.length() == 0) continue;
+            JSONObject e = myChats.optJSONObject(chatId);
+            if (e == null) {
+                // старая запись вида true — классический путь через /chats
+                if (!myChats.optBoolean(chatId)) continue;
+                try {
+                    JSONObject f = jsonGet("/chats/" + chatId);
+                    if (f.length() == 0) continue;
+                    ChatItem c = new ChatItem();
+                    c.id = chatId;
+                    JSONObject members = f.optJSONObject("members");
+                    if (members != null) {
+                        Iterator<String> m = members.keys();
+                        while (m.hasNext()) c.members.add(m.next());
+                    }
+                    JSONObject lm = f.optJSONObject("lastMessage");
+                    if (lm != null) {
+                        c.lastText = lm.optString("text", "");
+                        c.lastSender = lm.optString("senderId", "");
+                    }
+                    c.updatedAt = f.optLong("updatedAt");
+                    if (c.members.size() >= 2) {
+                        String o = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
+                        c.title = cachedName(o);
+                        c.avatar = cachedUserAvatar(o);
+                    } else {
+                        c.title = "Чат";
+                    }
+                    out.add(c);
+                } catch (Exception ex) { /* мёртвая запись */ }
+                continue;
+            }
             ChatItem c = new ChatItem();
             c.id = chatId;
-            JSONObject members = f.optJSONObject("members");
-            if (members != null) {
-                Iterator<String> m = members.keys();
-                while (m.hasNext()) c.members.add(m.next());
-            }
-            JSONObject lm = f.optJSONObject("lastMessage");
-            if (lm != null) {
-                c.lastText = lm.optString("text", "");
-                c.lastSender = lm.optString("senderId", "");
-            }
-            c.updatedAt = f.optLong("updatedAt");
-            out.add(c);
-        }
-        for (ChatItem c : out) {
-            if (c.members.size() >= 2) {
-                String other = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
+            c.updatedAt = e.optLong("updatedAt", e.optLong("time"));
+            c.lastText = e.optString("lastText", "");
+            String other = e.optString("otherUid", "");
+            if (!other.isEmpty()) {
+                // быстрый путь: имя и аватар уже здесь
+                String nm = e.optString("otherName", "");
+                if (!nm.isEmpty()) userNames.put(other, nm);
+                String av = e.optString("otherAvatar", "");
+                if (!av.isEmpty()) userAvatars.put(other, av);
                 c.title = cachedName(other);
                 c.avatar = cachedUserAvatar(other);
+                c.members.add(myUid);
+                c.members.add(other);
+                out.add(c);
             } else {
-                c.title = "Чат";
+                // старая денормализованная запись — классический путь, поправится при следующем сообщении
+                try {
+                    JSONObject f = jsonGet("/chats/" + chatId);
+                    if (f.length() == 0) continue;
+                    JSONObject members = f.optJSONObject("members");
+                    if (members != null) {
+                        Iterator<String> m = members.keys();
+                        while (m.hasNext()) c.members.add(m.next());
+                    }
+                    JSONObject lm = f.optJSONObject("lastMessage");
+                    if (lm != null) {
+                        c.lastText = lm.optString("text", "");
+                        c.lastSender = lm.optString("senderId", "");
+                    }
+                    c.updatedAt = f.optLong("updatedAt", c.updatedAt);
+                    if (c.members.size() >= 2) {
+                        String o = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
+                        c.title = cachedName(o);
+                        c.avatar = cachedUserAvatar(o);
+                    } else {
+                        c.title = "Чат";
+                    }
+                    out.add(c);
+                } catch (Exception ex) { /* мёртвая запись */ }
             }
         }
         Collections.sort(out, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
@@ -331,9 +387,7 @@ public class PikApi {
         if (s.isEmpty() || s.equals("null")) throw new ApiError("Пользователь @" + username + " не найден");
         String otherUid = s.replace("\"", "");
 
-        // детерминированный id: одинаковый у обоих, кто бы чат ни начал.
-        // Никакого чтения несуществующего чата — база запрещает читать путь
-        // без members. Сначала PATCH с members, всё остальное потом.
+        // детерминированный id: одинаковый у обоих, кто бы чат ни начал
         String a = myUid.compareTo(otherUid) < 0 ? myUid : otherUid;
         String b = myUid.compareTo(otherUid) < 0 ? otherUid : myUid;
         String chatId = "dm_" + a + "_" + b;
@@ -343,33 +397,35 @@ public class PikApi {
                 .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
                 .put("updatedAt", now));
 
-        // вычищаем старые разъехавшиеся полукомнаты с этим человеком
+        // вычищаем ТОЛЬКО дубликаты комнат с этим же человеком.
+        // Чужие чаты не трогаем — они остаются в списке на своих местах.
         JSONObject myChats = jsonGet("/userChats/" + myUid);
-        List<String> oldIds = new ArrayList<>();
+        List<String> dupIds = new ArrayList<>();
         Iterator<String> it = myChats.keys();
         while (it.hasNext()) {
             String oldId = it.next();
-            if (!oldId.equals(chatId)) oldIds.add(oldId);
+            if (oldId.equals(chatId)) continue;
+            if (oldId.startsWith("dm_") && oldId.substring(3).contains(otherUid)) dupIds.add(oldId);
         }
-        for (String oldId : oldIds) {
-            // свою запись снимаем всегда (мы владелец списка)
-            try { writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(oldId, JSONObject.NULL)); } catch (Exception e) {}
-            // а чужой узел трогаем, только если это точно полукомната с этим человеком
-            try {
-                JSONObject f = jsonGet("/chats/" + oldId);
-                if (f.length() > 0) {
-                    JSONObject members = f.optJSONObject("members");
-                    if (members != null && members.has(otherUid)) {
-                        try { writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(oldId, JSONObject.NULL)); } catch (Exception e) {}
-                        try { httpDelete("/chats/" + oldId); } catch (Exception e) {}
-                    }
-                }
-            } catch (Exception e) { /* узел недоступен или мёртв — свою запись уже сняли */ }
+        for (String dupId : dupIds) {
+            try { writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(dupId, JSONObject.NULL)); } catch (Exception e) {}
+            try { writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(dupId, JSONObject.NULL)); } catch (Exception e) {}
+            try { httpDelete("/chats/" + dupId); } catch (Exception e) {}
         }
 
-        // dm-чат в списках обоих
-        writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(chatId, true));
-        writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
+        // сразу денормализованные записи — чат появляется в списке у обоих без первого сообщения
+        writeJson("PATCH", "/userChats/" + myUid + "/" + chatId, new JSONObject()
+                .put("otherUid", otherUid)
+                .put("otherName", cachedName(otherUid))
+                .put("otherAvatar", cachedUserAvatar(otherUid))
+                .put("lastText", "")
+                .put("updatedAt", now));
+        writeJson("PATCH", "/userChats/" + otherUid + "/" + chatId, new JSONObject()
+                .put("otherUid", myUid)
+                .put("otherName", myName)
+                .put("otherAvatar", myAvatar)
+                .put("lastText", "")
+                .put("updatedAt", now));
         return chatId;
     }
 
@@ -410,6 +466,7 @@ public class PikApi {
         m.text = f.optString("text", "");
         m.images = parseImages(f);
         m.image = m.images.isEmpty() ? "" : m.images.get(0);
+        m.thumb = f.optString("thumb", "");
         m.voice = f.optString("voice", "");
         m.audio = f.optString("audio", "");
         m.audioName = f.optString("audioName", "");
@@ -426,7 +483,7 @@ public class PikApi {
 
     // Полная загрузка (первое открытие чата и кнопка ⟳)
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=150");
+        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=100");
         JSONObject obj = asObject(s);
         List<String> ids = new ArrayList<>();
         Iterator<String> it = obj.keys();
@@ -468,21 +525,35 @@ public class PikApi {
         return out;
     }
 
+    // otherUid из детерминированного id dm-чата
+    private static String otherUidOf(String chatId) {
+        if (chatId == null || !chatId.startsWith("dm_")) return "";
+        String rest = chatId.substring(3);
+        int i = rest.indexOf('_');
+        if (i <= 0) return "";
+        String a = rest.substring(0, i), b = rest.substring(i + 1);
+        return a.equals(myUid) ? b : (b.equals(myUid) ? a : "");
+    }
+
     public static void sendMessage(String chatId, String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        sendMessage(chatId, text, imgs, null, null, null);
+        sendMessage(chatId, text, imgs, null, null, null, null, null, "", "", "", "");
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
-        return sendMessage(chatId, text, images, voice, audio, audioName, null, null, "", "", "");
+        return sendMessage(chatId, text, images, voice, audio, audioName, null, null, "", "", "", "");
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) throws Exception {
-        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, "", "", "");
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, "", "", "", "");
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName) throws Exception {
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, "");
+    }
+
+    public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
         boolean hasAudio = audio != null && !audio.isEmpty();
@@ -507,6 +578,7 @@ public class PikApi {
             fields.put("images", imgsArr);
             fields.put("image", firstImg); // совместимость со старыми сборками
         }
+        if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (hasVoice) fields.put("voice", voice);
         if (hasAudio) {
             fields.put("audio", audio);
@@ -533,23 +605,45 @@ public class PikApi {
         if (preview.isEmpty() && hasAudio) preview = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
         if (preview.isEmpty() && imgsArr.length() > 1) preview = "Фото (" + imgsArr.length() + ")";
         if (preview.isEmpty() && imgsArr.length() == 1) preview = "Фото";
-        JSONObject meta = new JSONObject()
-                .put("lastMessage", new JSONObject()
-                        .put("text", preview)
-                        .put("senderId", myUid))
+
+        // денормализация списка чатов: патчим userChats обоих участников.
+        // updatedAt поднимает чат на верх списка при каждом новом сообщении.
+        String other = otherUidOf(chatId);
+        JSONObject myEntry = new JSONObject()
+                .put("otherUid", other)
+                .put("otherName", cachedName(other))
+                .put("otherAvatar", cachedUserAvatar(other))
+                .put("lastText", preview)
                 .put("updatedAt", now);
 
-        // два запроса летят параллельно, а не друг за другом — вдвое быстрее
+        // четыре запроса летят параллельно, а не друг за другом
         final JSONObject[] resp = new JSONObject[1];
-        final Exception[] err = new Exception[2];
+        final Exception[] err = new Exception[4];
         Thread t1 = new Thread(() -> { try { resp[0] = writeJson("POST", "/chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
-        Thread t2 = new Thread(() -> { try { writeJson("PATCH", "/chats/" + chatId, meta); } catch (Exception e) { err[1] = e; } });
-        t1.start();
-        t2.start();
+        Thread t2 = new Thread(() -> { try { writeJson("PATCH", "/chats/" + chatId, new JSONObject()
+                .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
+                .put("updatedAt", now)); } catch (Exception e) { err[1] = e; } });
+        Thread t3 = new Thread(() -> { try { writeJson("PATCH", "/userChats/" + myUid + "/" + chatId, myEntry); } catch (Exception e) { err[2] = e; } });
+        Thread t4 = new Thread(() -> {
+            if (other.isEmpty()) return;
+            try {
+                writeJson("PATCH", "/userChats/" + other + "/" + chatId, new JSONObject()
+                        .put("otherUid", myUid)
+                        .put("otherName", myName)
+                        .put("otherAvatar", myAvatar)
+                        .put("lastText", preview)
+                        .put("updatedAt", now));
+            } catch (Exception e) { err[3] = e; }
+        });
+        t1.start(); t2.start(); t3.start(); t4.start();
         try { t1.join(); } catch (InterruptedException ignored) {}
         try { t2.join(); } catch (InterruptedException ignored) {}
+        try { t3.join(); } catch (InterruptedException ignored) {}
+        try { t4.join(); } catch (InterruptedException ignored) {}
         if (err[0] != null) throw err[0];
         if (err[1] != null) throw err[1];
+        if (err[2] != null) throw err[2];
+        if (err[3] != null) throw err[3];
         return resp[0] == null ? "" : resp[0].optString("name", "");
     }
 
@@ -566,6 +660,42 @@ public class PikApi {
 
     // ===================== ОПРОСЫ =====================
 
+    // один запрос на весь scope: msgId → (вариант → количество)
+    public static Map<String, Map<Integer, Integer>> loadAllPollVotes(String scopeId) throws Exception {
+        JSONObject obj = jsonGet("/pollVotes/" + scopeId);
+        Map<String, Map<Integer, Integer>> out = new HashMap<>();
+        Iterator<String> msgIt = obj.keys();
+        while (msgIt.hasNext()) {
+            String msgId = msgIt.next();
+            JSONObject per = obj.optJSONObject(msgId);
+            if (per == null) continue;
+            Map<Integer, Integer> counts = new HashMap<>();
+            Iterator<String> u = per.keys();
+            while (u.hasNext()) {
+                String uid = u.next();
+                int opt = per.optInt(uid, -1);
+                if (opt < 0) continue; // мусор от старой схемы игнорируем
+                Integer c = counts.get(opt);
+                counts.put(opt, (c == null ? 0 : c) + 1);
+            }
+            out.put(msgId, counts);
+        }
+        return out;
+    }
+
+    // один запрос на весь scope: msgId → мой вариант
+    public static Map<String, Integer> loadMyPollVotes(String scopeId) throws Exception {
+        JSONObject obj = jsonGet("/pollVotes/" + scopeId);
+        Map<String, Integer> out = new HashMap<>();
+        Iterator<String> msgIt = obj.keys();
+        while (msgIt.hasNext()) {
+            String msgId = msgIt.next();
+            JSONObject per = obj.optJSONObject(msgId);
+            if (per != null && per.has(myUid)) out.put(msgId, per.optInt(myUid, -1));
+        }
+        return out;
+    }
+
     public static Map<Integer, Integer> loadPollCounts(String scopeId, String msgId) throws Exception {
         JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
         Map<Integer, Integer> out = new HashMap<>();
@@ -573,7 +703,7 @@ public class PikApi {
         while (it.hasNext()) {
             String uid = it.next();
             int opt = obj.optInt(uid, -1);
-            if (opt < 0) continue; // мусор от старой схемы игнорируем
+            if (opt < 0) continue;
             Integer c = out.get(opt);
             out.put(opt, (c == null ? 0 : c) + 1);
         }
@@ -594,6 +724,29 @@ public class PikApi {
     }
 
     // ===================== РЕАКЦИИ =====================
+
+    // один запрос на весь scope: postId → агрегат (счётчики + моя реакция)
+    public static Map<String, ReactionInfo> loadAllReactions(String scopeId) throws Exception {
+        JSONObject obj = jsonGet("/reactions/" + scopeId);
+        Map<String, ReactionInfo> out = new HashMap<>();
+        Iterator<String> pIt = obj.keys();
+        while (pIt.hasNext()) {
+            String postId = pIt.next();
+            JSONObject per = obj.optJSONObject(postId);
+            if (per == null) continue;
+            ReactionInfo r = new ReactionInfo();
+            Iterator<String> eIt = per.keys();
+            while (eIt.hasNext()) {
+                String emoji = eIt.next();
+                JSONObject uids = per.optJSONObject(emoji);
+                if (uids == null) continue;
+                r.counts.put(emoji, uids.length());
+                if (uids.has(myUid)) r.mine = emoji;
+            }
+            out.put(postId, r);
+        }
+        return out;
+    }
 
     public static ReactionInfo loadReactions(String scopeId, String postId) throws Exception {
         JSONObject obj = jsonGet("/reactions/" + scopeId + "/" + postId);
@@ -625,6 +778,10 @@ public class PikApi {
     // ===================== СТЕНА =====================
 
     public static void publishWallPost(String text, String image) throws Exception {
+        publishWallPost(text, image, "");
+    }
+
+    public static void publishWallPost(String text, String image, String thumb) throws Exception {
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid)
@@ -632,6 +789,7 @@ public class PikApi {
                 .put("text", text == null ? "" : text)
                 .put("createdAt", now);
         if (image != null && !image.isEmpty()) fields.put("image", image);
+        if (thumb != null && !thumb.isEmpty() && image != null && !image.isEmpty()) fields.put("thumb", thumb);
         JSONObject resp = writeJson("POST", "/posts", fields);
         String id = resp.optString("name", "");
         if (!id.isEmpty()) writeJson("PATCH", "/userPosts/" + myUid, new JSONObject().put(id, true));
@@ -641,15 +799,33 @@ public class PikApi {
         return loadUserWall(myUid);
     }
 
+    // параллельная догрузка постов: пул из 6 потоков вместо очереди по одному
     public static List<PostItem> loadUserWall(String uid) throws Exception {
         JSONObject idx = jsonGet("/userPosts/" + uid);
-        List<PostItem> out = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
         Iterator<String> it = idx.keys();
-        while (it.hasNext()) {
-            String id = it.next();
-            JSONObject f = jsonGet("/posts/" + id);
-            if (f.length() == 0) continue;
-            out.add(parsePost(id, f));
+        while (it.hasNext()) ids.add(it.next());
+        Collections.sort(ids, Collections.reverseOrder());
+        if (ids.size() > 50) ids = ids.subList(0, 50);
+
+        final Map<String, JSONObject> raw = new HashMap<>();
+        final Object lock = new Object();
+        List<Thread> ts = new ArrayList<>();
+        for (final String id : ids) {
+            ts.add(pool.submit(() -> {
+                try {
+                    JSONObject f = jsonGet("/posts/" + id);
+                    synchronized (lock) { if (f.length() > 0) raw.put(id, f); }
+                } catch (Exception ignored) {}
+            }));
+        }
+        for (Thread t : ts) {
+            try { t.join(); } catch (InterruptedException ignored) {}
+        }
+        List<PostItem> out = new ArrayList<>();
+        for (String id : ids) {
+            JSONObject f = raw.get(id);
+            if (f != null) out.add(parsePost(id, f));
         }
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
@@ -661,14 +837,14 @@ public class PikApi {
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
-        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=50");
+        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=30");
         JSONObject obj = asObject(s);
-        List<PostItem> out = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
         Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String id = it.next();
-            out.add(parsePost(id, obj.getJSONObject(id)));
-        }
+        while (it.hasNext()) ids.add(it.next());
+        Collections.sort(ids, Collections.reverseOrder());
+        List<PostItem> out = new ArrayList<>();
+        for (String id : ids) out.add(parsePost(id, obj.getJSONObject(id)));
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
     }
@@ -685,6 +861,7 @@ public class PikApi {
         p.text = f.optString("text", "");
         p.images = parseImages(f);
         p.image = p.images.isEmpty() ? "" : p.images.get(0);
+        p.thumb = f.optString("thumb", "");
         p.voice = f.optString("voice", "");
         p.audio = f.optString("audio", "");
         p.audioName = f.optString("audioName", "");
@@ -764,7 +941,6 @@ public class PikApi {
         if (isHandleTaken(handle)) throw new ApiError("Ник @" + handle + " уже занят");
     }
 
-    // перегрузка: старый код с двумя аргументами продолжает работать
     public static String createChannel(String name, String about, String handle) throws Exception {
         String h = (handle == null) ? "" : handle.trim().toLowerCase();
         if (!h.isEmpty()) validateHandle(h);
@@ -817,15 +993,18 @@ public class PikApi {
     public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        publishChannelPost(channelId, channelName, text, imgs, null, null, null, null, null);
+        publishChannelPost(channelId, channelName, text, imgs, null, null, null, null, null, "");
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
-        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, null, null);
+        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, null, null, "");
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) throws Exception {
-        // проверка: писать в канал может только владелец
+        publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, pollQuestion, pollOptions, "");
+    }
+
+    public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb) throws Exception {
         JSONObject ch = jsonGet("/channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Писать в канал может только владелец");
         long now = System.currentTimeMillis();
@@ -852,6 +1031,7 @@ public class PikApi {
             fields.put("images", imgsArr);
             fields.put("image", firstImg); // совместимость со старыми сборками
         }
+        if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (voice != null && !voice.isEmpty()) fields.put("voice", voice);
         if (audio != null && !audio.isEmpty()) {
             fields.put("audio", audio);
@@ -907,6 +1087,7 @@ public class PikApi {
         Iterator<String> it = obj.keys();
         while (it.hasNext()) ids.add(it.next());
         Collections.sort(ids, Collections.reverseOrder());
+        if (ids.size() > 30) ids = ids.subList(0, 30);
         List<PostItem> out = new ArrayList<>();
         for (String id : ids) {
             JSONObject f = obj.getJSONObject(id);
@@ -925,6 +1106,7 @@ public class PikApi {
             p.text = f.optString("text", "");
             p.images = parseImages(f);
             p.image = p.images.isEmpty() ? "" : p.images.get(0);
+            p.thumb = f.optString("thumb", "");
             p.voice = f.optString("voice", "");
             p.audio = f.optString("audio", "");
             p.audioName = f.optString("audioName", "");
@@ -943,9 +1125,44 @@ public class PikApi {
         writeJson("PATCH", "/channelPosts/" + channelId, new JSONObject().put(postId, JSONObject.NULL));
     }
 
+    // ===================== ВРЕМЯ И ДАТА =====================
+
+    // «11:20» сегодня, «Вчера, 22:41», «3 дек, 18:05», «3 дек 2024, 18:05» для прошлого года
+    public static String formatStamp(long ts) {
+        if (ts <= 0) return "";
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        java.util.Calendar t = java.util.Calendar.getInstance();
+        t.setTimeInMillis(ts);
+        String hm = String.format(java.util.Locale.getDefault(), "%02d:%02d",
+                t.get(java.util.Calendar.HOUR_OF_DAY), t.get(java.util.Calendar.MINUTE));
+        java.util.Calendar dayStart = (java.util.Calendar) now.clone();
+        dayStart.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        dayStart.set(java.util.Calendar.MINUTE, 0);
+        dayStart.set(java.util.Calendar.SECOND, 0);
+        dayStart.set(java.util.Calendar.MILLISECOND, 0);
+        long dayMs = 24L * 60 * 60 * 1000;
+        if (ts >= dayStart.getTimeInMillis()) return hm;
+        if (ts >= dayStart.getTimeInMillis() - dayMs) return "Вчера, " + hm;
+        String[] months = {"янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"};
+        String s = t.get(java.util.Calendar.DAY_OF_MONTH) + " " + months[t.get(java.util.Calendar.MONTH)];
+        if (t.get(java.util.Calendar.YEAR) != now.get(java.util.Calendar.YEAR)) s += " " + t.get(java.util.Calendar.YEAR);
+        return s + ", " + hm;
+    }
+
     // ===================== КАРТИНКИ =====================
 
     public static String compressUriToBase64(Context ctx, Uri uri, int maxDim) {
+        return compress(ctx, uri, maxDim, 82);
+    }
+
+    // пара для постов/сообщений: [полное фото 720px, миниатюра 180px]
+    public static String[] compressPost(Context ctx, Uri uri) {
+        String full = compress(ctx, uri, 720, 75);
+        String t = compress(ctx, uri, 180, 55);
+        return new String[]{full, t};
+    }
+
+    private static String compress(Context ctx, Uri uri, int maxDim, int quality) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
@@ -965,7 +1182,7 @@ public class PikApi {
                 bmp = Bitmap.createScaledBitmap(bmp, Math.round(bmp.getWidth() * scale), Math.round(bmp.getHeight() * scale), true);
             }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            bmp.compress(Bitmap.CompressFormat.JPEG, 85, bos);
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality, bos);
             return Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
         } catch (Exception e) {
             return "";
