@@ -69,6 +69,10 @@ public class PikApi {
         public List<String> pollOptions = new ArrayList<>();
         public Map<Integer, Integer> pollCounts = new HashMap<>();
         public int myPollVote = -1;
+        public String replyToId = "";
+        public String replyToText = "";
+        public String replyToName = "";
+        public boolean edited = false;
         public long createdAt = 0;
         public boolean mine = false;
         public boolean isMine() { return mine; }
@@ -411,6 +415,10 @@ public class PikApi {
         m.audioName = f.optString("audioName", "");
         m.pollQuestion = f.optString("pollQuestion", "");
         m.pollOptions = parsePollOptions(f);
+        m.replyToId = f.optString("replyToId", "");
+        m.replyToText = f.optString("replyToText", "");
+        m.replyToName = f.optString("replyToName", "");
+        m.edited = f.optBoolean("edited", false);
         m.createdAt = f.optLong("createdAt");
         m.mine = m.senderId.equals(myUid);
         return m;
@@ -466,22 +474,21 @@ public class PikApi {
         sendMessage(chatId, text, imgs, null, null, null);
     }
 
-    public static void sendMessage(String chatId, String text, String image, String voice) throws Exception {
-        List<String> imgs = new ArrayList<>();
-        if (image != null && !image.isEmpty()) imgs.add(image);
-        sendMessage(chatId, text, imgs, voice, null, null);
-    }
-
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
-        return sendMessage(chatId, text, images, voice, audio, audioName, null, null);
+        return sendMessage(chatId, text, images, voice, audio, audioName, null, null, "", "", "");
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) throws Exception {
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, "", "", "");
+    }
+
+    public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
         boolean hasAudio = audio != null && !audio.isEmpty();
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
+        boolean hasReply = replyToId != null && !replyToId.isEmpty();
         JSONArray imgsArr = new JSONArray();
         String firstImg = "";
         if (images != null) {
@@ -511,6 +518,13 @@ public class PikApi {
             fields.put("pollQuestion", pollQuestion);
             fields.put("pollOptions", po);
         }
+        if (hasReply) {
+            String rt = replyToText == null ? "" : replyToText;
+            if (rt.length() > 120) rt = rt.substring(0, 120) + "…";
+            fields.put("replyToId", replyToId)
+                  .put("replyToText", rt)
+                  .put("replyToName", replyToName == null ? "" : replyToName);
+        }
 
         // превью без картинки — список чатов не будет таскать фото при каждом открытии
         String preview = text;
@@ -518,6 +532,7 @@ public class PikApi {
         if (preview.isEmpty() && hasVoice) preview = "Голосовое сообщение";
         if (preview.isEmpty() && hasAudio) preview = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
         if (preview.isEmpty() && imgsArr.length() > 1) preview = "Фото (" + imgsArr.length() + ")";
+        if (preview.isEmpty() && imgsArr.length() == 1) preview = "Фото";
         JSONObject meta = new JSONObject()
                 .put("lastMessage", new JSONObject()
                         .put("text", preview)
@@ -543,7 +558,13 @@ public class PikApi {
         try { httpDelete("/pollVotes/" + chatId + "/" + msgId); } catch (Exception ignored) {}
     }
 
-        // ===================== ОПРОСЫ =====================
+    // правка своего сообщения: перезаписываем текст, ставим пометку
+    public static void editMessage(String chatId, String msgId, String newText) throws Exception {
+        writeJson("PATCH", "/chats/" + chatId + "/messages/" + msgId,
+                new JSONObject().put("text", newText == null ? "" : newText).put("edited", true));
+    }
+
+    // ===================== ОПРОСЫ =====================
 
     public static Map<Integer, Integer> loadPollCounts(String scopeId, String msgId) throws Exception {
         JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
