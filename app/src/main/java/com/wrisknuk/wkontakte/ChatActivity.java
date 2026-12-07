@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import java.util.List;
 public class ChatActivity extends AppCompatActivity {
@@ -41,7 +42,7 @@ findViewById(R.id.btnSend).setOnClickListener(v -> send());
 findViewById(R.id.btnAttachChat).setOnClickListener(v -> {
 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
 intent.setType("image/*");
-startActivityForResult(Intent.createChooser(intent, "Р’С‹Р±РµСЂРёС‚Рµ С„РѕС‚Рѕ"), REQ_CHAT_PHOTO);
+startActivityForResult(Intent.createChooser(intent, "Выберите фото"), REQ_CHAT_PHOTO);
 });
 }
 @Override
@@ -52,8 +53,8 @@ Uri uri = data.getData();
 new Thread(() -> {
 try {
 pendingChatImage = PikApi.compressUriToBase64(this, uri, 900);
-runOnUiThread(() -> { tvChatPhotoState.setText("Р¤РѕС‚Рѕ РіРѕС‚РѕРІРѕ Рє РѕС‚РїСЂР°РІРєРµ"); tvChatPhotoState.setVisibility(View.VISIBLE); });
-} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "РћС€РёР±РєР° С„РѕС‚Рѕ: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+runOnUiThread(() -> { tvChatPhotoState.setText("Фото готово к отправке"); tvChatPhotoState.setVisibility(View.VISIBLE); });
+} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка фото: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
 }).start();
 }
 }
@@ -65,13 +66,28 @@ try { List<PikApi.MsgItem> list = PikApi.loadMessages(chatId); runOnUiThread(() 
 catch (Exception ignored) {}
 }).start();
 }
+private void confirmDelete(PikApi.MsgItem m) {
+new AlertDialog.Builder(this)
+.setTitle("Удалить сообщение?")
+.setMessage("Это сообщение будет удалено для всех участников.")
+.setPositiveButton("Удалить", (d, w) -> {
+new Thread(() -> {
+try {
+PikApi.deleteMessage(chatId, m.id);
+runOnUiThread(() -> refreshMessages());
+} catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+}).start();
+})
+.setNegativeButton("Отмена", null)
+.show();
+}
 private void send() {
 String text = etMessage.getText().toString().trim(), img = pendingChatImage;
 if (text.isEmpty() && img == null) return;
 etMessage.setText(""); pendingChatImage = null; tvChatPhotoState.setVisibility(View.GONE);
 new Thread(() -> {
 try { PikApi.sendMessage(chatId, text, img); refreshMessages(); }
-catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "РћС€РёР±РєР°: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
 }).start();
 }
 private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -83,8 +99,9 @@ LinearLayout row = new LinearLayout(ChatActivity.this);
 row.setOrientation(LinearLayout.VERTICAL);
 row.setPadding(16, 10, 16, 10);
 row.setBackgroundColor(m.mine ? 0xFFD9E7F7 : 0xFFFFFFFF);
+if (m.mine) row.setOnLongClickListener(v -> { confirmDelete(m); return true; });
 TextView tvSender = new TextView(ChatActivity.this);
-tvSender.setText(m.mine ? "Р’С‹" : "РЎРѕР±РµСЃРµРґРЅРёРє"); tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
+tvSender.setText(m.mine ? "Вы" : "Собеседник"); tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
 row.addView(tvSender);
 if (m.image != null && !m.image.isEmpty()) {
 Bitmap bmp = PikApi.decodeBase64Image(m.image);
