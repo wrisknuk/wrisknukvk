@@ -555,12 +555,12 @@ public class PikApi {
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb) throws Exception {
         if (text == null) text = "";
-        boolean hasVoice = voice != null && !voice.isEmpty();
-        boolean hasAudio = audio != null && !audio.isEmpty();
-        boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
+        final boolean hasVoice = voice != null && !voice.isEmpty();
+        final boolean hasAudio = audio != null && !audio.isEmpty();
+        final boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
-        boolean hasReply = replyToId != null && !replyToId.isEmpty();
-        JSONArray imgsArr = new JSONArray();
+        final boolean hasReply = replyToId != null && !replyToId.isEmpty();
+        final JSONArray imgsArr = new JSONArray();
         String firstImg = "";
         if (images != null) {
             for (String s : images) {
@@ -569,7 +569,7 @@ public class PikApi {
                 if (firstImg.isEmpty()) firstImg = s;
             }
         }
-        long now = System.currentTimeMillis();
+        final long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
                 .put("text", text)
                 .put("senderId", myUid)
@@ -599,16 +599,17 @@ public class PikApi {
         }
 
         // превью без картинки — список чатов не будет таскать фото при каждом открытии
-        String preview = text;
-        if (preview.isEmpty() && hasPoll) preview = "📊 " + pollQuestion;
-        if (preview.isEmpty() && hasVoice) preview = "Голосовое сообщение";
-        if (preview.isEmpty() && hasAudio) preview = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
-        if (preview.isEmpty() && imgsArr.length() > 1) preview = "Фото (" + imgsArr.length() + ")";
-        if (preview.isEmpty() && imgsArr.length() == 1) preview = "Фото";
+        String previewTmp = text;
+        if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
+        if (previewTmp.isEmpty() && hasVoice) previewTmp = "Голосовое сообщение";
+        if (previewTmp.isEmpty() && hasAudio) previewTmp = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
+        if (previewTmp.isEmpty() && imgsArr.length() > 1) previewTmp = "Фото (" + imgsArr.length() + ")";
+        if (previewTmp.isEmpty() && imgsArr.length() == 1) previewTmp = "Фото";
+        final String preview = previewTmp; // final-копия для лямбд
 
         // денормализация списка чатов: патчим userChats обоих участников.
         // updatedAt поднимает чат на верх списка при каждом новом сообщении.
-        String other = otherUidOf(chatId);
+        final String other = otherUidOf(chatId);
         JSONObject myEntry = new JSONObject()
                 .put("otherUid", other)
                 .put("otherName", cachedName(other))
