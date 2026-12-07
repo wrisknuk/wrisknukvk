@@ -1,9 +1,17 @@
 package com.wrisknuk.wkontakte;
 
+import android.Manifest;
+import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,8 +25,16 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
@@ -26,6 +42,11 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_AVATAR_PHOTO = 102;
     private static final int REQ_CHANNEL_PHOTO = 103;
     private static final int REQ_CHANNEL_AVATAR = 104;
+    private static final int REQ_CHANNEL_AUDIO = 401;
+    private static final int REQ_MIC = 301;
+    private static final int MAX_PHOTOS = 6;
+    private static final long MAX_AUDIO_BYTES = 6L * 1024 * 1024; // 6 МБ
+
     private DrawerLayout drawer;
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState, tvChannelPhotoState;
     private TextView tvOtherName, tvOtherUser, tvOtherStatus;
@@ -36,7 +57,14 @@ public class MainActivity extends AppCompatActivity {
     private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
     private EditText etSearchUser, etStatus, etWallPost;
     private String pendingWallImage = null;
-    private String pendingChannelImage = null;
+
+    // вложения публикации канала
+    private final List<String> pendingChannelImages = new ArrayList<>();
+    private String pendingChannelVoice = null;
+    private String pendingChannelAudio = null;
+    private String pendingChannelAudioName = "";
+    private TextView tvChannelAttachState = null; // живёт, пока открыт диалог публикации
+
     private String currentChannelId = null;
     private String currentChannelName = null;
     private String currentChannelHandle = null;
@@ -46,6 +74,14 @@ public class MainActivity extends AppCompatActivity {
     private boolean currentSubscribed = false;
     private String currentSection = "messages";
     private String prevSection = "messages";
+
+    // запись голоса (каналы)
+    private MediaRecorder recorder;
+    private String voicePath;
+    private boolean recording = false;
+    // воспроизведение (лента и каналы)
+    private MediaPlayer player;
+    private String playingId = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -99,7 +135,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
-        findViewById(R.id.btnChannelAttach).setOnClickListener(v -> pickImage(REQ_CHANNEL_PHOTO));
+        findViewById(R.id.btnChannelAttach).setOnClickListener(v -> pickChannelPhotos());
         findViewById(R.id.btnSubscribe).setOnClickListener(v -> toggleSubscribe());
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
@@ -268,7 +304,10 @@ public class MainActivity extends AppCompatActivity {
         currentChannelId = channelId;
         currentSection = "channels";
         showOnly("channels");
-        pendingChannelImage = null;
+        pendingChannelImages.clear();
+        pendingChannelVoice = null;
+        pendingChannelAudio = null;
+        pendingChannelAudioName = "";
         tvChannelPhotoState.setVisibility(View.GONE);
         String n = (fallbackName == null || fallbackName.isEmpty()) ? "Канал" : fallbackName;
         tvTopTitle.setText(n);
@@ -531,34 +570,218 @@ public class MainActivity extends AppCompatActivity {
         return t.getMessage() == null ? "Ошибка" : t.getMessage();
     }
 
+    // ===================== ПУБЛИКАЦИЯ В КАНАЛЕ =====================
+
+    private void pickChannelPhotos() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(Intent.createChooser(intent, "Выберите фото (до 6)"), REQ_CHANNEL_PHOTO);
+    }
+
+    private String displayName(Uri uri) {
+        try {
+            Cursor c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null) {
+                try {
+                    if (c.moveToFirst()) {
+                        int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        if (idx >= 0) {
+                            String n = c.getString(idx);
+                            if (n != null) return n;
+                        }
+                    }
+                } finally { c.close(); }
+            }
+        } catch (Exception e) {}
+        return "";
+    }
+
+    private void updateChannelAttachHint() {
+        String s = buildAttachSummary();
+        if (tvChannelAttachState != null) {
+            tvChannelAttachState.setText(s.isEmpty() ? "Вложений нет" : s);
+        }
+        if (s.isEmpty()) tvChannelPhotoState.setVisibility(View.GONE);
+        else { tvChannelPhotoState.setText(s); tvChannelPhotoState.setVisibility(View.VISIBLE); }
+    }
+
+    private String buildAttachSummary() {
+        StringBuilder sb = new StringBuilder();
+        if (!pendingChannelImages.isEmpty()) sb.append("Фото: ").append(pendingChannelImages.size()).append(". ");
+        if (pendingChannelVoice != null) sb.append("Голос приложен. ");
+        if (pendingChannelAudio != null) sb.append("Аудио: ").append(pendingChannelAudioName.isEmpty() ? "файл" : pendingChannelAudioName).append(". ");
+        return sb.toString().trim();
+    }
+
+    private void startRecording() {
+        try {
+            File f = new File(getCacheDir(), "voice_" + System.currentTimeMillis() + ".aac");
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(16000);
+            recorder.setAudioEncodingBitRate(32000);
+            recorder.setAudioChannels(1);
+            recorder.setMaxDuration(60000);
+            recorder.setOutputFile(f.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            voicePath = f.getAbsolutePath();
+            recording = true;
+        } catch (Exception e) {
+            recording = false;
+            Toast.makeText(this, "Микрофон недоступен: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopChannelRecording() {
+        if (!recording || recorder == null) return;
+        try { recorder.stop(); } catch (Exception e) { voicePath = null; }
+        try { recorder.release(); } catch (Exception e) {}
+        recorder = null;
+        recording = false;
+        final String path = voicePath;
+        voicePath = null;
+        if (path == null) return;
+        try {
+            File f = new File(path);
+            FileInputStream in = new FileInputStream(f);
+            byte[] buf = new byte[(int) f.length()];
+            int read = in.read(buf);
+            in.close();
+            f.delete();
+            if (read > 0) pendingChannelVoice = Base64.getEncoder().encodeToString(buf);
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка записи: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+        updateChannelAttachHint();
+    }
+
+    private void discardRecording() {
+        if (!recording || recorder == null) return;
+        try { recorder.stop(); } catch (Exception e) {}
+        try { recorder.release(); } catch (Exception e) {}
+        recorder = null;
+        recording = false;
+        if (voicePath != null) new File(voicePath).delete();
+        voicePath = null;
+    }
+
+    private void handleChannelAudioPick(Uri uri) {
+        new Thread(() -> {
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) return;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                long total = 0;
+                boolean tooBig = false;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_AUDIO_BYTES) { tooBig = true; break; }
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                if (tooBig) {
+                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                pendingChannelAudio = Base64.getEncoder().encodeToString(bos.toByteArray());
+                pendingChannelAudioName = displayName(uri);
+                runOnUiThread(() -> updateChannelAttachHint());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка аудио: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
     private void showChannelPostDialog() {
         if (currentChannelId == null) return;
         final String ch = currentChannelId;
         final EditText etText = new EditText(this);
-        etText.setHint("Текст поста (можно только фото)");
+        etText.setHint("Текст поста (можно только вложения)");
         etText.setMinLines(3);
         etText.setGravity(Gravity.TOP);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
         box.addView(etText);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnDPhoto = new Button(this);
+        btnDPhoto.setText("📷");
+        btnDPhoto.setOnClickListener(v -> pickChannelPhotos());
+        row.addView(btnDPhoto);
+        Button btnDMic = new Button(this);
+        btnDMic.setText("🎙");
+        btnDMic.setOnClickListener(v -> {
+            if (!recording) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    startRecording();
+                    btnDMic.setText("■");
+                } else {
+                    ActivityCompat.requestPermissions(this,
+                            new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                }
+            } else {
+                stopChannelRecording();
+                btnDMic.setText("🎙");
+            }
+        });
+        row.addView(btnDMic);
+        Button btnDAudio = new Button(this);
+        btnDAudio.setText("🎵");
+        btnDAudio.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("audio/*");
+            startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_CHANNEL_AUDIO);
+        });
+        row.addView(btnDAudio);
+        box.addView(row);
+
+        tvChannelAttachState = new TextView(this);
+        tvChannelAttachState.setTextSize(12);
+        tvChannelAttachState.setTextColor(0xFF5181B8);
+        tvChannelAttachState.setText(buildAttachSummary().isEmpty() ? "Вложений нет" : buildAttachSummary());
+        box.addView(tvChannelAttachState);
+
         new AlertDialog.Builder(this)
                 .setTitle("Запись в «" + currentChannelName + "»")
                 .setView(box)
                 .setPositiveButton("Опубликовать", (d, w) -> {
+                    btnDMic.setText("🎙");
+                    stopChannelRecording();
                     final String text = etText.getText().toString().trim();
-                    final String img = pendingChannelImage;
-                    if (text.isEmpty() && img == null) return;
-                    pendingChannelImage = null;
+                    if (text.isEmpty() && pendingChannelImages.isEmpty()
+                            && pendingChannelVoice == null && pendingChannelAudio == null) return;
+                    final List<String> imgs = new ArrayList<>(pendingChannelImages);
+                    final String vc = pendingChannelVoice;
+                    final String au = pendingChannelAudio, auName = pendingChannelAudioName;
+                    pendingChannelImages.clear();
+                    pendingChannelVoice = null;
+                    pendingChannelAudio = null;
+                    pendingChannelAudioName = "";
                     tvChannelPhotoState.setVisibility(View.GONE);
                     new Thread(() -> {
                         try {
-                            PikApi.publishChannelPost(ch, currentChannelName, text, img);
+                            PikApi.publishChannelPost(ch, currentChannelName, text, imgs, vc, au, auName);
                             runOnUiThread(() -> { Toast.makeText(this, "Опубликовано", Toast.LENGTH_SHORT).show(); loadChannelPosts(); });
                         } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
                     }).start();
                 })
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton("Отмена", (d, w) -> {
+                    discardRecording();
+                    tvChannelAttachState = null;
+                })
+                .setOnDismissListener(d -> {
+                    if (recording) discardRecording();
+                    tvChannelAttachState = null;
+                })
                 .show();
     }
 
@@ -571,16 +794,38 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == REQ_CHANNEL_PHOTO) {
+            final List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                ClipData cd = data.getClipData();
+                for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) return;
+            new Thread(() -> {
+                for (Uri u : uris) {
+                    if (pendingChannelImages.size() >= MAX_PHOTOS) break;
+                    String b64 = PikApi.compressUriToBase64(this, u, 900);
+                    if (!b64.isEmpty()) pendingChannelImages.add(b64);
+                }
+                runOnUiThread(() -> updateChannelAttachHint());
+            }).start();
+            return;
+        }
+        if (requestCode == REQ_CHANNEL_AUDIO) {
+            if (data.getData() == null) return;
+            handleChannelAudioPick(data.getData());
+            return;
+        }
+        if (data.getData() == null) return;
         Uri uri = data.getData();
         new Thread(() -> {
             try {
                 if (requestCode == REQ_WALL_PHOTO) {
                     pendingWallImage = PikApi.compressUriToBase64(this, uri, 900);
                     runOnUiThread(() -> { tvWallPhotoState.setText("Фото прикреплено"); tvWallPhotoState.setVisibility(View.VISIBLE); });
-                } else if (requestCode == REQ_CHANNEL_PHOTO) {
-                    pendingChannelImage = PikApi.compressUriToBase64(this, uri, 900);
-                    runOnUiThread(() -> { tvChannelPhotoState.setText("Фото прикреплено к записи канала"); tvChannelPhotoState.setVisibility(View.VISIBLE); });
                 } else if (requestCode == REQ_AVATAR_PHOTO) {
                     String b64 = PikApi.compressUriToBase64(this, uri, 320);
                     PikApi.updateAvatar(b64);
@@ -601,6 +846,67 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка фото: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startRecording();
+        }
+    }
+
+    // ===================== ВОСПРОИЗВЕДЕНИЕ =====================
+
+    private void playMedia(String msgId, String b64, String name) {
+        try {
+            stopPlayback();
+            byte[] d = Base64.getDecoder().decode(b64);
+            String ext = ".mp3";
+            if (name != null && name.contains(".")) {
+                ext = name.substring(name.lastIndexOf('.'));
+                if (ext.length() > 8) ext = ".mp3";
+            }
+            File f = new File(getCacheDir(), "play_" + msgId + ext);
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(d);
+            fo.close();
+            player = new MediaPlayer();
+            player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            player.setDataSource(f.getAbsolutePath());
+            player.prepare();
+            player.setOnCompletionListener(mp -> {
+                playingId = "";
+                if (player != null) { player.release(); player = null; }
+            });
+            player.start();
+            playingId = msgId;
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopPlayback() {
+        if (player == null) return;
+        try { player.stop(); } catch (Exception e) {}
+        try { player.release(); } catch (Exception e) {}
+        player = null;
+        playingId = "";
+    }
+
+    @Override
+    protected void onPause() {
+        stopPlayback();
+        if (recording) discardRecording();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopPlayback();
+        if (recording) discardRecording();
+        super.onDestroy();
     }
 
     private void startNewChat() {
@@ -703,17 +1009,57 @@ public class MainActivity extends AppCompatActivity {
             authorRow.addView(tvAuthor);
             card.addView(authorRow);
 
+            if (p.voice != null && !p.voice.isEmpty()) {
+                Button btnVoice = new Button(MainActivity.this);
+                btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
+                btnVoice.setTextSize(16);
+                final String pid = p.id, vb64 = p.voice;
+                btnVoice.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) {
+                        stopPlayback();
+                        btnVoice.setText("▶");
+                    } else {
+                        playMedia(pid, vb64, "voice.aac");
+                        btnVoice.setText("■");
+                    }
+                });
+                card.addView(btnVoice);
+            }
+
+            if (p.audio != null && !p.audio.isEmpty()) {
+                Button btnAudio = new Button(MainActivity.this);
+                String label = (p.audioName == null || p.audioName.isEmpty()) ? "Аудио" : p.audioName;
+                btnAudio.setText((p.id.equals(playingId) ? "■ " : "▶ ") + label);
+                btnAudio.setTextSize(14);
+                final String pid = p.id, ab64 = p.audio, nm = label;
+                btnAudio.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) {
+                        stopPlayback();
+                        btnAudio.setText("▶ " + nm);
+                    } else {
+                        playMedia(pid, ab64, nm);
+                        btnAudio.setText("■ " + nm);
+                    }
+                });
+                card.addView(btnAudio);
+            }
+
             if (p.text != null && !p.text.isEmpty()) {
                 TextView tvBody = new TextView(MainActivity.this);
                 tvBody.setText(p.text); tvBody.setTextColor(0xFF000000); tvBody.setTextSize(14); tvBody.setPadding(0, 8, 0, 8);
                 card.addView(tvBody);
             }
-            if (p.image != null && !p.image.isEmpty()) {
-                Bitmap bmp = PikApi.decodeBase64Image(p.image);
-                if (bmp != null) {
-                    ImageView iv = new ImageView(MainActivity.this);
-                    iv.setImageBitmap(bmp); iv.setAdjustViewBounds(true); iv.setMaxHeight(600);
-                    card.addView(iv);
+            if (p.images != null) {
+                for (String b64 : p.images) {
+                    Bitmap bmp = PikApi.decodeBase64Image(b64);
+                    if (bmp != null) {
+                        ImageView iv = new ImageView(MainActivity.this);
+                        iv.setImageBitmap(bmp);
+                        iv.setAdjustViewBounds(true);
+                        iv.setMaxHeight(600);
+                        iv.setPadding(0, 4, 0, 4);
+                        card.addView(iv);
+                    }
                 }
             }
             boolean canDelete;
