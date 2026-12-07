@@ -25,6 +25,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_WALL_PHOTO = 101;
     private static final int REQ_AVATAR_PHOTO = 102;
     private static final int REQ_CHANNEL_PHOTO = 103;
+    private static final int REQ_CHANNEL_AVATAR = 104;
     private DrawerLayout drawer;
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState, tvChannelPhotoState;
     private TextView tvOtherName, tvOtherUser, tvOtherStatus;
@@ -38,6 +39,9 @@ public class MainActivity extends AppCompatActivity {
     private String pendingChannelImage = null;
     private String currentChannelId = null;
     private String currentChannelName = null;
+    private String currentChannelHandle = null;
+    private String currentChannelAvatar = null;
+    private String pendingAvatarChannelId = null;
     private boolean inChannelView = false;
     private boolean currentSubscribed = false;
     private String currentSection = "messages";
@@ -132,8 +136,17 @@ public class MainActivity extends AppCompatActivity {
         });
 
         lvChannels.setOnItemClickListener((parent, view, position, id) -> {
+            if (inChannelView) return; // в просмотре канала список — посты, клики ведёт PostAdapter
             PikApi.ChannelItem c = channels.get(position);
             openChannel(c.id, c.name);
+        });
+
+        lvChannels.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (inChannelView) return false;
+            PikApi.ChannelItem c = channels.get(position);
+            if (!c.mine) return false;
+            showChannelSettingsDialog(c);
+            return true;
         });
 
         updateHeaderInfo();
@@ -234,8 +247,11 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (!channelId.equals(currentChannelId)) return;
                     currentChannelName = c.name;
+                    currentChannelHandle = c.handle;
+                    currentChannelAvatar = c.avatar;
                     currentSubscribed = c.subscribed;
                     String nm = c.name.isEmpty() ? n : c.name;
+                    if (c.handle != null && !c.handle.isEmpty()) nm = nm + " · @" + c.handle;
                     tvTopTitle.setText(nm);
                     ((TextView) findViewById(R.id.tvChannelsCaption)).setText(nm);
                     int postVisibility = c.mine ? View.VISIBLE : View.GONE;
@@ -248,12 +264,20 @@ public class MainActivity extends AppCompatActivity {
                         sb.setVisibility(View.VISIBLE);
                         ((Button) sb).setText(c.subscribed ? "✓ Вы подписаны" : "Подписаться");
                     }
+                    loadChannelPosts(); // перерисовать посты уже с аватаркой канала
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
         loadChannelPosts();
+    }
+
+    private String channelAvatarById(String channelId) {
+        if (channelId == null) return "";
+        if (channelId.equals(currentChannelId) && currentChannelAvatar != null) return currentChannelAvatar;
+        for (PikApi.ChannelItem c : channels) if (channelId.equals(c.id)) return c.avatar;
+        return "";
     }
 
     private void toggleSubscribe() {
@@ -274,20 +298,55 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    private class ChannelListAdapter extends ArrayAdapter<PikApi.ChannelItem> {
+        ChannelListAdapter(List<PikApi.ChannelItem> items) { super(MainActivity.this, 0, items); }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            PikApi.ChannelItem c = getItem(position);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(12, 10, 12, 10);
+            row.setBackgroundColor(0xFFFFFFFF);
+
+            ImageView iv = new ImageView(MainActivity.this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
+            lp.setMargins(0, 0, 16, 0);
+            iv.setLayoutParams(lp);
+            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
+            if (bmp != null) {
+                iv.setImageBitmap(bmp);
+                iv.setBackgroundColor(0xFFEDEDED);
+            } else {
+                iv.setBackgroundColor(0xFF5181B8); // квадрат-заглушка с буквой ниже
+            }
+            row.addView(iv);
+
+            LinearLayout texts = new LinearLayout(MainActivity.this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView tvName = new TextView(MainActivity.this);
+            String nm = c.name.isEmpty() ? "Канал" : c.name;
+            if (c.handle != null && !c.handle.isEmpty()) nm += " · @" + c.handle;
+            tvName.setText(nm);
+            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
+            texts.addView(tvName);
+            TextView tvSub = new TextView(MainActivity.this);
+            String sub = c.about.isEmpty() ? "" : c.about + " · ";
+            sub += "подписчиков: " + c.subscribers;
+            if (c.mine) sub += " · ваш канал";
+            tvSub.setText(sub); tvSub.setTextColor(0xFF777777); tvSub.setTextSize(12);
+            texts.addView(tvSub);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            return row;
+        }
+    }
+
     private void loadChannels() {
         new Thread(() -> {
             try {
                 channels = PikApi.loadChannels();
-                runOnUiThread(() -> {
-                    List<String> rows = new ArrayList<>();
-                    for (PikApi.ChannelItem c : channels) {
-                        String sub = c.about.isEmpty() ? "" : c.about + " · ";
-                        sub += "подписчиков: " + c.subscribers;
-                        if (c.mine) sub += " · ваш канал";
-                        rows.add(c.name + "\n" + sub);
-                    }
-                    lvChannels.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
-                });
+                runOnUiThread(() -> lvChannels.setAdapter(new ChannelListAdapter(channels)));
             } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
         }).start();
     }
@@ -306,12 +365,15 @@ public class MainActivity extends AppCompatActivity {
     private void showCreateChannelDialog() {
         final EditText etName = new EditText(this);
         etName.setHint("Название канала");
+        final EditText etHandle = new EditText(this);
+        etHandle.setHint("Ник канала, например news (необязательно)");
         final EditText etAbout = new EditText(this);
         etAbout.setHint("Описание (необязательно)");
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
         box.addView(etName);
+        box.addView(etHandle);
         box.addView(etAbout);
         new AlertDialog.Builder(this)
                 .setTitle("Создать канал")
@@ -320,15 +382,74 @@ public class MainActivity extends AppCompatActivity {
                     final String name = etName.getText().toString().trim();
                     if (name.isEmpty()) { Toast.makeText(this, "Введите название", Toast.LENGTH_SHORT).show(); return; }
                     final String about = etAbout.getText().toString().trim();
+                    final String handle = etHandle.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
                     new Thread(() -> {
                         try {
-                            PikApi.createChannel(name, about);
+                            PikApi.createChannel(name, about, handle);
                             runOnUiThread(() -> { Toast.makeText(this, "Канал создан", Toast.LENGTH_SHORT).show(); loadChannels(); });
                         } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
                     }).start();
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    private void showChannelSettingsDialog(final PikApi.ChannelItem c) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+
+        ImageView ivPreview = new ImageView(this);
+        ivPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ivPreview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300));
+        Bitmap cur = PikApi.decodeBase64Image(c.avatar);
+        if (cur != null) ivPreview.setImageBitmap(cur); else ivPreview.setBackgroundColor(0xFF5181B8);
+        box.addView(ivPreview);
+        Button btnPhoto = new Button(this);
+        btnPhoto.setText("Фото канала");
+        btnPhoto.setOnClickListener(v -> {
+            pendingAvatarChannelId = c.id;
+            pickImage(REQ_CHANNEL_AVATAR);
+        });
+        box.addView(btnPhoto);
+
+        final EditText etName = new EditText(this);
+        etName.setHint("Название канала");
+        etName.setText(c.name);
+        box.addView(etName);
+        final EditText etHandle = new EditText(this);
+        etHandle.setHint("Ник канала (@…), пусто — убрать ник");
+        etHandle.setText(c.handle == null ? "" : c.handle);
+        box.addView(etHandle);
+        final EditText etAbout = new EditText(this);
+        etAbout.setHint("Описание");
+        etAbout.setText(c.about);
+        box.addView(etAbout);
+        new AlertDialog.Builder(this)
+                .setTitle("Настройки канала")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    final String name = etName.getText().toString().trim();
+                    final String about = etAbout.getText().toString().trim();
+                    final String handle = etHandle.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
+                    new Thread(() -> {
+                        try {
+                            PikApi.updateChannelHandle(c.id, handle);
+                            PikApi.updateChannelInfo(c.id, name, about);
+                            runOnUiThread(() -> { Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show(); loadChannels(); });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private static String rootMessage(Throwable e) {
+        Throwable t = e;
+        while (t.getCause() != null) t = t.getCause();
+        return t.getMessage() == null ? "Ошибка" : t.getMessage();
     }
 
     private void showChannelPostDialog() {
@@ -385,6 +506,17 @@ public class MainActivity extends AppCompatActivity {
                     String b64 = PikApi.compressUriToBase64(this, uri, 320);
                     PikApi.updateAvatar(b64);
                     runOnUiThread(() -> { updateHeaderInfo(); Toast.makeText(this, "Аватар обновлён", Toast.LENGTH_SHORT).show(); });
+                } else if (requestCode == REQ_CHANNEL_AVATAR) {
+                    if (pendingAvatarChannelId == null) return;
+                    final String chId = pendingAvatarChannelId;
+                    pendingAvatarChannelId = null;
+                    String b64 = PikApi.compressUriToBase64(this, uri, 320);
+                    PikApi.updateChannelAvatar(chId, b64);
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, "Фото канала обновлено", Toast.LENGTH_SHORT).show();
+                        if (chId.equals(currentChannelId)) currentChannelAvatar = b64;
+                        loadChannels();
+                    });
                 }
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка фото: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -434,6 +566,30 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    private void confirmDeletePost(final PikApi.PostItem p) {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить пост?")
+                .setMessage("Пост исчезнет из ленты и со стены.")
+                .setPositiveButton("Удалить", (d, w) -> {
+                    new Thread(() -> {
+                        try {
+                            if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+                                PikApi.deleteChannelPost(p.channelId, p.id);
+                            } else {
+                                PikApi.deleteWallPost(p.id);
+                            }
+                            runOnUiThread(() -> {
+                                if ("profile".equals(currentSection)) loadWall();
+                                else if ("recs".equals(currentSection)) loadRecs();
+                                else if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
+                            });
+                        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
         PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
         @Override
@@ -443,6 +599,24 @@ public class MainActivity extends AppCompatActivity {
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackgroundColor(0xFFFFFFFF);
             card.setPadding(24, 20, 24, 20);
+
+            // строка автора: для каналов — с аватаркой канала
+            LinearLayout authorRow = new LinearLayout(MainActivity.this);
+            authorRow.setOrientation(LinearLayout.HORIZONTAL);
+            authorRow.setGravity(Gravity.CENTER_VERTICAL);
+            if (p.isChannel) {
+                String av = channelAvatarById(p.channelId);
+                Bitmap cab = PikApi.decodeBase64Image(av);
+                if (cab != null) {
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(cab);
+                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(64, 64);
+                    lp.setMargins(0, 0, 12, 0);
+                    iv.setLayoutParams(lp);
+                    authorRow.addView(iv);
+                }
+            }
             TextView tvAuthor = new TextView(MainActivity.this);
             tvAuthor.setText(p.authorTitle); tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(15);
             tvAuthor.setOnClickListener(v -> {
@@ -452,7 +626,9 @@ public class MainActivity extends AppCompatActivity {
                     openOtherProfile(p.authorId);
                 }
             });
-            card.addView(tvAuthor);
+            authorRow.addView(tvAuthor);
+            card.addView(authorRow);
+
             if (p.text != null && !p.text.isEmpty()) {
                 TextView tvBody = new TextView(MainActivity.this);
                 tvBody.setText(p.text); tvBody.setTextColor(0xFF000000); tvBody.setTextSize(14); tvBody.setPadding(0, 8, 0, 8);
@@ -466,9 +642,24 @@ public class MainActivity extends AppCompatActivity {
                     card.addView(iv);
                 }
             }
+            boolean canDelete;
             if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
                 card.setOnClickListener(v -> openChannel(p.channelId, p.channelName == null ? "" : p.channelName));
+                canDelete = channels != null;
+            } else {
+                canDelete = p.authorId != null && p.authorId.equals(PikApi.myUid);
             }
+            // удаление по зажатию: свои посты на стене и в новостях;
+            // посты канала удаляет владелец канала
+            final boolean deletable = canDelete;
+            card.setOnLongClickListener(v -> {
+                boolean mine = p.authorId != null && p.authorId.equals(PikApi.myUid);
+                boolean channelOwner = p.isChannel && currentChannelId != null && p.channelId != null
+                        && p.channelId.equals(currentChannelId);
+                if (!(mine || (channelOwner && deletable))) return false;
+                confirmDeletePost(p);
+                return true;
+            });
             return card;
         }
     }
