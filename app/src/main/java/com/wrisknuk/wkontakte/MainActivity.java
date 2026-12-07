@@ -104,6 +104,10 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
 
+        // редактирование профиля: тап по имени или юзернейму на своей странице
+        findViewById(R.id.tvProfileName).setOnClickListener(v -> showEditProfileDialog());
+        findViewById(R.id.tvProfileUser).setOnClickListener(v -> showEditProfileDialog());
+
         findViewById(R.id.btnSaveStatus).setOnClickListener(v -> {
             String st = etStatus.getText().toString().trim();
             new Thread(() -> {
@@ -136,7 +140,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         lvChannels.setOnItemClickListener((parent, view, position, id) -> {
-            if (inChannelView) return; // в просмотре канала список — посты, клики ведёт PostAdapter
+            if (inChannelView) return;
             PikApi.ChannelItem c = channels.get(position);
             openChannel(c.id, c.name);
         });
@@ -151,6 +155,40 @@ public class MainActivity extends AppCompatActivity {
 
         updateHeaderInfo();
         showSection("messages");
+    }
+
+    private void showEditProfileDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+        final EditText etName = new EditText(this);
+        etName.setHint("Имя");
+        etName.setText(PikApi.myName);
+        box.addView(etName);
+        final EditText etUser = new EditText(this);
+        etUser.setHint("Юзернейм (латиница/цифры/_)");
+        etUser.setText(PikApi.myUsername);
+        box.addView(etUser);
+        new AlertDialog.Builder(this)
+                .setTitle("Редактировать профиль")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    final String name = etName.getText().toString().trim();
+                    final String user = etUser.getText().toString().trim();
+                    new Thread(() -> {
+                        try {
+                            PikApi.updateProfile(name, user);
+                            runOnUiThread(() -> {
+                                updateHeaderInfo();
+                                Toast.makeText(this, "Профиль обновлён", Toast.LENGTH_SHORT).show();
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void updateHeaderInfo() {
@@ -264,7 +302,7 @@ public class MainActivity extends AppCompatActivity {
                         sb.setVisibility(View.VISIBLE);
                         ((Button) sb).setText(c.subscribed ? "✓ Вы подписаны" : "Подписаться");
                     }
-                    loadChannelPosts(); // перерисовать посты уже с аватаркой канала
+                    loadChannelPosts();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -319,7 +357,7 @@ public class MainActivity extends AppCompatActivity {
                 iv.setImageBitmap(bmp);
                 iv.setBackgroundColor(0xFFEDEDED);
             } else {
-                iv.setBackgroundColor(0xFF5181B8); // квадрат-заглушка с буквой ниже
+                iv.setBackgroundColor(0xFF5181B8);
             }
             row.addView(iv);
 
@@ -600,22 +638,19 @@ public class MainActivity extends AppCompatActivity {
             card.setBackgroundColor(0xFFFFFFFF);
             card.setPadding(24, 20, 24, 20);
 
-            // строка автора: для каналов — с аватаркой канала
             LinearLayout authorRow = new LinearLayout(MainActivity.this);
             authorRow.setOrientation(LinearLayout.HORIZONTAL);
             authorRow.setGravity(Gravity.CENTER_VERTICAL);
-            if (p.isChannel) {
-                String av = channelAvatarById(p.channelId);
-                Bitmap cab = PikApi.decodeBase64Image(av);
-                if (cab != null) {
-                    ImageView iv = new ImageView(MainActivity.this);
-                    iv.setImageBitmap(cab);
-                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(64, 64);
-                    lp.setMargins(0, 0, 12, 0);
-                    iv.setLayoutParams(lp);
-                    authorRow.addView(iv);
-                }
+            String av = p.isChannel ? channelAvatarById(p.channelId) : p.authorAvatar;
+            Bitmap cab = PikApi.decodeBase64Image(av);
+            if (cab != null) {
+                ImageView iv = new ImageView(MainActivity.this);
+                iv.setImageBitmap(cab);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(64, 64);
+                lp.setMargins(0, 0, 12, 0);
+                iv.setLayoutParams(lp);
+                authorRow.addView(iv);
             }
             TextView tvAuthor = new TextView(MainActivity.this);
             tvAuthor.setText(p.authorTitle); tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(15);
@@ -649,8 +684,6 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 canDelete = p.authorId != null && p.authorId.equals(PikApi.myUid);
             }
-            // удаление по зажатию: свои посты на стене и в новостях;
-            // посты канала удаляет владелец канала
             final boolean deletable = canDelete;
             card.setOnLongClickListener(v -> {
                 boolean mine = p.authorId != null && p.authorId.equals(PikApi.myUid);
