@@ -302,23 +302,34 @@ public class PikApi {
         if (s.isEmpty() || s.equals("null")) throw new ApiError("Пользователь @" + username + " не найден");
         String otherUid = s.replace("\"", "");
 
-        // ищем существующий личный чат
+        // 1) если у меня уже есть чат с этим человеком — используем его
+        //    и заодно дописываем его в список собеседника, если туда не доехал
         JSONObject myChats = jsonGet("/userChats/" + myUid);
         Iterator<String> it = myChats.keys();
         while (it.hasNext()) {
             String chatId = it.next();
             JSONObject f = jsonGet("/chats/" + chatId);
             JSONObject members = f.optJSONObject("members");
-            if (members != null && members.has(otherUid)) return chatId;
+            if (members != null && members.has(otherUid)) {
+                writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
+                return chatId;
+            }
         }
 
-        // создаём новый
+        // 2) детерминированный id: одинаковый у обоих, кто бы чат ни начал
+        String a = myUid.compareTo(otherUid) < 0 ? myUid : otherUid;
+        String b = myUid.compareTo(otherUid) < 0 ? otherUid : myUid;
+        String chatId = "dm_" + a + "_" + b;
         long now = System.currentTimeMillis();
-        JSONObject resp = writeJson("POST", "/chats", new JSONObject()
-                .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
-                .put("createdAt", now)
-                .put("updatedAt", now));
-        String chatId = resp.getString("name");
+        JSONObject existing = asObject(httpGet(DB + "/chats/" + chatId + ".json?auth=" + idToken));
+        if (existing.length() == 0) {
+            writeJson("PUT", "/chats/" + chatId, new JSONObject()
+                    .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
+                    .put("createdAt", now)
+                    .put("updatedAt", now));
+        } else {
+            writeJson("PATCH", "/chats/" + chatId, new JSONObject().put("updatedAt", now));
+        }
         writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(chatId, true));
         writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
         return chatId;
