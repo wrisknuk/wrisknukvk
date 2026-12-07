@@ -35,7 +35,13 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class ChatActivity extends AppCompatActivity {
     private static final int REQ_CHAT_PHOTO = 201;
@@ -48,7 +54,7 @@ public class ChatActivity extends AppCompatActivity {
     private ListView lvMessages;
     private EditText etMessage;
     private TextView tvChatPhotoState;
-    private Button btnMic;
+    private Button btnAttach;
     private MsgAdapter adapter;
     private boolean firstLoadDone = false;
     private final List<String> pendingImages = new ArrayList<>();
@@ -58,6 +64,13 @@ public class ChatActivity extends AppCompatActivity {
     private final Runnable poller = new Runnable() {
         @Override public void run() { refreshMessages(); handler.postDelayed(this, 4000); }
     };
+
+    // локальный кеш сообщений и точка инкрементальной догрузки
+    private final List<PikApi.MsgItem> messages = new ArrayList<>();
+    private String lastKey = "";
+    private long lastUpdatedAt = 0;
+    private boolean fullLoaded = false;
+    private final Map<String, Bitmap> bmpCache = new HashMap<>();
 
     // запись голоса
     private MediaRecorder recorder;
@@ -79,35 +92,50 @@ public class ChatActivity extends AppCompatActivity {
         lvMessages = findViewById(R.id.lvMessages);
         etMessage = findViewById(R.id.etMessage);
         tvChatPhotoState = findViewById(R.id.tvChatPhotoState);
-        btnMic = findViewById(R.id.btnMic);
+        btnAttach = findViewById(R.id.btnAttach);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnReloadChat).setOnClickListener(v -> refreshMessages());
+        findViewById(R.id.btnReloadChat).setOnClickListener(v -> fullReload());
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
-        findViewById(R.id.btnAttachChat).setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("image/*");
-            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            startActivityForResult(Intent.createChooser(intent, "Выберите фото (до 6)"), REQ_CHAT_PHOTO);
-        });
-        findViewById(R.id.btnAudio).setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("audio/*");
-            startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_AUDIO);
-        });
-        btnMic.setOnClickListener(v -> {
-            if (!recording) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                        == PackageManager.PERMISSION_GRANTED) {
-                    startRecording();
-                } else {
-                    ActivityCompat.requestPermissions(this,
-                            new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-                }
-            } else {
+
+        btnAttach.setOnClickListener(v -> {
+            if (recording) {
+                // повторный тап по скрепке во время записи — отправить голосовое
                 stopRecording(true);
+                return;
             }
+            showAttachMenu();
         });
+    }
+
+    private void showAttachMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("Прикрепить")
+                .setItems(new CharSequence[]{
+                        "Фото (до " + MAX_PHOTOS + ")",
+                        "Аудио (до 6 МБ)",
+                        "Голосовое сообщение"
+                }, (d, which) -> {
+                    if (which == 0) {
+                        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                        intent.setType("image/*");
+                        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        startActivityForResult(Intent.createChooser(intent, "Выберите фото (до 6)"), REQ_CHAT_PHOTO);
+                    } else if (which == 1) {
+                        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                        intent.setType("audio/*");
+                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_AUDIO);
+                    } else {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED) {
+                            startRecording();
+                        } else {
+                            ActivityCompat.requestPermissions(this,
+                                    new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                        }
+                    }
+                })
+                .show();
     }
 
     private static String shortId(String id) {
@@ -158,12 +186,12 @@ public class ChatActivity extends AppCompatActivity {
             recorder.start();
             voicePath = f.getAbsolutePath();
             recording = true;
-            btnMic.setText("■");
-            tvChatPhotoState.setText("Идёт запись… тапни ещё раз, чтобы отправить");
+            btnAttach.setText("■");
+            tvChatPhotoState.setText("Идёт запись… тапни по ■, чтобы отправить");
             tvChatPhotoState.setVisibility(View.VISIBLE);
         } catch (Exception e) {
             recording = false;
-            btnMic.setText("🎙");
+            btnAttach.setText("📎");
             Toast.makeText(this, "Микрофон недоступен: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
@@ -174,7 +202,7 @@ public class ChatActivity extends AppCompatActivity {
         try { recorder.release(); } catch (Exception e) {}
         recorder = null;
         recording = false;
-        btnMic.setText("🎙");
+        btnAttach.setText("📎");
         tvChatPhotoState.setVisibility(View.GONE);
         final String path = voicePath;
         voicePath = null;
@@ -192,8 +220,7 @@ public class ChatActivity extends AppCompatActivity {
                 f.delete();
                 if (read <= 0) return;
                 String b64 = Base64.getEncoder().encodeToString(buf);
-                PikApi.sendMessage(chatId, "", (List<String>) null, b64, null, null);
-                refreshMessages();
+                sendOut("", null, b64, null, null);
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -306,30 +333,86 @@ public class ChatActivity extends AppCompatActivity {
     @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
     @Override protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
 
+    // Полный перезагруз — по кнопке ⟳
+    private void fullReload() {
+        fullLoaded = false;
+        refreshMessages();
+    }
+
+    private void postUpdate() {
+        final List<PikApi.MsgItem> snapshot;
+        synchronized (messages) { snapshot = new ArrayList<>(messages); }
+        runOnUiThread(() -> {
+            int first = lvMessages.getFirstVisiblePosition();
+            View firstChild = lvMessages.getChildAt(0);
+            int top = (firstChild == null) ? 0 : firstChild.getTop();
+            int oldCount = (adapter == null) ? 0 : adapter.getCount();
+            boolean wasAtBottom = adapter != null && (first + lvMessages.getChildCount()) >= oldCount;
+
+            adapter = new MsgAdapter(snapshot);
+            lvMessages.setAdapter(adapter);
+            int newCount = adapter.getCount();
+            if (newCount == 0) return;
+
+            if (!firstLoadDone || wasAtBottom) {
+                lvMessages.setSelection(newCount - 1);
+                firstLoadDone = true;
+            } else {
+                if (first < newCount) lvMessages.setSelectionFromTop(first, top);
+                else lvMessages.setSelection(newCount - 1);
+            }
+        });
+    }
+
     private void refreshMessages() {
         new Thread(() -> {
             try {
-                List<PikApi.MsgItem> list = PikApi.loadMessages(chatId);
-                runOnUiThread(() -> {
-                    int first = lvMessages.getFirstVisiblePosition();
-                    View firstChild = lvMessages.getChildAt(0);
-                    int top = (firstChild == null) ? 0 : firstChild.getTop();
-                    int oldCount = (adapter == null) ? 0 : adapter.getCount();
-                    boolean wasAtBottom = adapter != null && (first + lvMessages.getChildCount()) >= oldCount;
-
-                    adapter = new MsgAdapter(list);
-                    lvMessages.setAdapter(adapter);
-                    int newCount = adapter.getCount();
-                    if (newCount == 0) return;
-
-                    if (!firstLoadDone || wasAtBottom) {
-                        lvMessages.setSelection(newCount - 1);
-                        firstLoadDone = true;
-                    } else {
-                        if (first < newCount) lvMessages.setSelectionFromTop(first, top);
-                        else lvMessages.setSelection(newCount - 1);
+                if (!fullLoaded) {
+                    List<PikApi.MsgItem> full = PikApi.loadMessages(chatId);
+                    synchronized (messages) {
+                        messages.clear();
+                        messages.addAll(full);
+                        lastKey = messages.isEmpty() ? "" : messages.get(messages.size() - 1).id;
                     }
-                });
+                    long up = 0;
+                    try { up = PikApi.chatUpdatedAt(chatId); } catch (Exception ignored) {}
+                    lastUpdatedAt = up;
+                    fullLoaded = true;
+                    postUpdate();
+                    return;
+                }
+                // дёшево: только метка времени чата
+                long up = PikApi.chatUpdatedAt(chatId);
+                if (up == lastUpdatedAt) return; // ничего не изменилось — ни одного тяжёлого запроса
+                // удалённые сообщения вычисляем по списку ключей (это килобайты, не мегабайты)
+                try {
+                    Set<String> remote = new HashSet<>(PikApi.loadMessageIds(chatId));
+                    boolean removed = false;
+                    synchronized (messages) {
+                        Iterator<PikApi.MsgItem> it = messages.iterator();
+                        while (it.hasNext()) {
+                            if (!remote.contains(it.next().id)) { it.remove(); removed = true; }
+                        }
+                    }
+                    if (removed) postUpdate();
+                } catch (Exception ignored) {}
+                // догружаем только новое
+                List<PikApi.MsgItem> fresh = PikApi.loadNewMessages(chatId, lastKey);
+                boolean added = false;
+                synchronized (messages) {
+                    for (PikApi.MsgItem m : fresh) {
+                        boolean exists = false;
+                        for (PikApi.MsgItem old : messages) if (old.id.equals(m.id)) { exists = true; break; }
+                        if (!exists) { messages.add(m); added = true; }
+                    }
+                    if (!fresh.isEmpty()) {
+                        String newLast = fresh.get(fresh.size() - 1).id;
+                        if (lastKey == null || newLast.compareTo(lastKey) > 0) lastKey = newLast;
+                    }
+                    if (added) Collections.sort(messages, (a, b) -> Long.compare(a.createdAt, b.createdAt));
+                }
+                lastUpdatedAt = up;
+                if (added) postUpdate();
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -344,12 +427,50 @@ public class ChatActivity extends AppCompatActivity {
                     new Thread(() -> {
                         try {
                             PikApi.deleteMessage(chatId, m.id);
-                            runOnUiThread(() -> refreshMessages());
+                            synchronized (messages) {
+                                Iterator<PikApi.MsgItem> it = messages.iterator();
+                                while (it.hasNext()) if (it.next().id.equals(m.id)) it.remove();
+                            }
+                            postUpdate();
                         } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
                     }).start();
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    // единая отправка: текст/фото/голос/аудио — с мгновенным локальным появлением
+    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName) {
+        new Thread(() -> {
+            try {
+                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName);
+                PikApi.MsgItem local = new PikApi.MsgItem();
+                local.id = key;
+                local.senderId = PikApi.myUid;
+                local.senderName = PikApi.myName;
+                local.text = text == null ? "" : text;
+                if (imgs != null) local.images = new ArrayList<>(imgs);
+                local.image = (local.images.isEmpty()) ? "" : local.images.get(0);
+                local.voice = voice == null ? "" : voice;
+                local.audio = audio == null ? "" : audio;
+                local.audioName = audioName == null ? "" : audioName;
+                local.createdAt = System.currentTimeMillis();
+                local.mine = true;
+                synchronized (messages) {
+                    boolean exists = false;
+                    for (PikApi.MsgItem mm : messages) if (mm.id.equals(key)) { exists = true; break; }
+                    if (!exists && key != null && !key.isEmpty()) {
+                        messages.add(local);
+                        Collections.sort(messages, (a, b) -> Long.compare(a.createdAt, b.createdAt));
+                        if (lastKey == null || key.compareTo(lastKey) > 0) lastKey = key;
+                    }
+                }
+                lastUpdatedAt = System.currentTimeMillis();
+                postUpdate();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private void send() {
@@ -362,14 +483,7 @@ public class ChatActivity extends AppCompatActivity {
         pendingAudio = null;
         pendingAudioName = "";
         updateAttachmentHint();
-        new Thread(() -> {
-            try {
-                PikApi.sendMessage(chatId, text, imgs, null, au, auName);
-                refreshMessages();
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
+        sendOut(text, imgs, null, au, auName);
     }
 
     private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -432,8 +546,18 @@ public class ChatActivity extends AppCompatActivity {
             }
 
             if (m.images != null) {
+                int imgIdx = 0;
                 for (String b64 : m.images) {
-                    Bitmap bmp = PikApi.decodeBase64Image(b64);
+                    String ck = m.id + "_" + imgIdx;
+                    imgIdx++;
+                    Bitmap bmp = bmpCache.get(ck);
+                    if (bmp == null) {
+                        bmp = PikApi.decodeBase64Image(b64);
+                        if (bmp != null) {
+                            if (bmpCache.size() > 300) bmpCache.clear();
+                            bmpCache.put(ck, bmp);
+                        }
+                    }
                     if (bmp != null) {
                         ImageView iv = new ImageView(ChatActivity.this);
                         iv.setImageBitmap(bmp);
