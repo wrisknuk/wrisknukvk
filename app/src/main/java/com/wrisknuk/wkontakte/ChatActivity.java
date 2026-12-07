@@ -37,7 +37,10 @@ public class ChatActivity extends AppCompatActivity {
         setContentView(R.layout.activity_chat);
 
         chatId = getIntent().getStringExtra("chatId");
-        ((TextView) findViewById(R.id.tvChatTitle)).setText(getIntent().getStringExtra("chatTitle"));
+        // ДИАГНОСТИКА: имя комнаты в заголовке — чтобы видеть, в одном ли вы чате
+        String shownTitle = getIntent().getStringExtra("chatTitle");
+        if (shownTitle == null) shownTitle = "Чат";
+        ((TextView) findViewById(R.id.tvChatTitle)).setText(shownTitle + " · " + shortId(chatId));
         lvMessages = findViewById(R.id.lvMessages);
         etMessage = findViewById(R.id.etMessage);
         tvChatPhotoState = findViewById(R.id.tvChatPhotoState);
@@ -50,6 +53,11 @@ public class ChatActivity extends AppCompatActivity {
             intent.setType("image/*");
             startActivityForResult(Intent.createChooser(intent, "Выберите фото"), REQ_CHAT_PHOTO);
         });
+    }
+
+    private static String shortId(String id) {
+        if (id == null) return "?";
+        return id.length() > 18 ? id.substring(0, 18) + "…" : id;
     }
 
     @Override
@@ -112,7 +120,6 @@ public class ChatActivity extends AppCompatActivity {
             outer.setPadding(16, 4, 16, 4);
             outer.setBackgroundColor(0xFFF5F5F5);
 
-            // строка сообщения: аватарка (у собеседника) + пузырь
             LinearLayout row = new LinearLayout(ChatActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.TOP);
@@ -142,7 +149,6 @@ public class ChatActivity extends AppCompatActivity {
             }
 
             if (m.mine) {
-                // своё сообщение: пузырь справа, без аватарки
                 row.setGravity(Gravity.RIGHT);
                 LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -150,7 +156,6 @@ public class ChatActivity extends AppCompatActivity {
                 row.addView(bubble, bp);
                 bubble.setOnLongClickListener(v -> { confirmDelete(m); return true; });
             } else {
-                // собеседник: аватарка слева от пузыря
                 Bitmap av = PikApi.decodeBase64Image(m.avatar);
                 if (av != null) {
                     ImageView iv = new ImageView(ChatActivity.this);
