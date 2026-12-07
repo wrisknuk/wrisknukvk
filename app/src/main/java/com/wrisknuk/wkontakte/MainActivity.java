@@ -219,6 +219,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         });
 
+        buildAboutView();
         clearPending();
         updateHeaderInfo();
         showSection("messages");
@@ -229,6 +230,60 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         // вернулись из чата — обновляем список, чтобы новый и «подросшие» чаты встали на места
         if ("messages".equals(currentSection)) loadChats();
+    }
+
+    // ===================== РАЗДЕЛ «О НАС» =====================
+
+    // собирается кодом один раз: логотип, титры, версия — как на макете.
+    // Текст правится прямо здесь, в этих строках.
+    private void buildAboutView() {
+        if (viewAbout == null) return;
+        viewAbout.removeAllViews(); // убираем старый «просто текст» из разметки
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(60, 100, 60, 60);
+        box.setBackgroundColor(0xFFFFFFFF);
+        viewAbout.addView(box, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ImageView ivLogo = new ImageView(this);
+        ivLogo.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(320, 320);
+        lp.bottomMargin = 48;
+        ivLogo.setLayoutParams(lp);
+        box.addView(ivLogo);
+
+        box.addView(aboutLine("WkoNtakt.", 19, 0xFF222222, 4));
+        box.addView(aboutLine("Wrisknuk Corporations", 18, 0xFF222222, 4));
+        box.addView(aboutLine("2026 г.", 18, 0xFF222222, 24));
+
+        box.addView(aboutLine("Соцсеть была основана на", 16, 0xFF222222, 4));
+        box.addView(aboutLine("исходном коде мессенджера «PIK»", 16, 0xFF222222, 32));
+
+        box.addView(aboutLine("Разработчик мессенджера «PIK» и", 16, 0xFF222222, 4));
+        box.addView(aboutLine("исходного кода: Mikhan", 16, 0xFF222222, 20));
+
+        box.addView(aboutLine("Разработчик соцсети: Wrisknuk", 16, 0xFF222222, 20));
+
+        box.addView(aboutLine("Тестеры: Wrisknuk, Гусеница Фёдор", 16, 0xFF222222, 48));
+
+        box.addView(aboutLine("Версия: 2.0", 18, 0xFF222222, 24));
+    }
+
+    // строка «О нас»: по центру, заданный размер, отступ сверху
+    private TextView aboutLine(String text, int sizeSp, int color, int topMarginDp) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setGravity(Gravity.CENTER_HORIZONTAL);
+        tv.setTextSize(sizeSp);
+        tv.setTextColor(color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (topMarginDp * getResources().getDisplayMetrics().density);
+        tv.setLayoutParams(lp);
+        return tv;
     }
 
     private void showEditProfileDialog() {
