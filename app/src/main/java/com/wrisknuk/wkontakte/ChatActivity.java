@@ -7,12 +7,14 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,6 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.VideoView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -34,7 +37,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,8 +49,12 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQ_CHAT_PHOTO = 201;
     private static final int REQ_MIC = 301;
     private static final int REQ_AUDIO = 401;
+    private static final int REQ_VIDEO = 402;
     private static final int MAX_PHOTOS = 6;
     private static final long MAX_AUDIO_BYTES = 6L * 1024 * 1024; // 6 МБ
+    // видео ограничено 7 МБ: base64 раздувает файл в 4/3 раза (~9,3 МБ),
+    // а Firebase Realtime Database не принимает строку больше 10 МБ
+    private static final long MAX_VIDEO_BYTES = 7L * 1024 * 1024;
 
     private String chatId;
     private ListView lvMessages;
@@ -63,6 +69,9 @@ public class ChatActivity extends AppCompatActivity {
     private String pendingAudio = null;
     private String pendingAudioName = "";
     private String pendingThumb = "";
+    private String pendingVideo = null;
+    private String pendingVideoName = "";
+    private String pendingVideoThumb = "";
     private String pendingReplyId = "";
     private String pendingReplyText = "";
     private String pendingReplyName = "";
@@ -125,6 +134,7 @@ public class ChatActivity extends AppCompatActivity {
                 .setItems(new CharSequence[]{
                         "Фото (до " + MAX_PHOTOS + ")",
                         "Аудио (до 6 МБ)",
+                        "Видео (до 7 МБ)",
                         "Голосовое сообщение",
                         "Опрос"
                 }, (d, which) -> {
@@ -138,6 +148,8 @@ public class ChatActivity extends AppCompatActivity {
                         intent.setType("audio/*");
                         startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_AUDIO);
                     } else if (which == 2) {
+                        pickVideo();
+                    } else if (which == 3) {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED) {
                             startRecording();
@@ -150,6 +162,12 @@ public class ChatActivity extends AppCompatActivity {
                     }
                 })
                 .show();
+    }
+
+    private void pickVideo() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("video/*");
+        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 7 МБ)"), REQ_VIDEO);
     }
 
     private void showPollDialog() {
@@ -179,7 +197,7 @@ public class ChatActivity extends AppCompatActivity {
                         Toast.makeText(this, "Нужен вопрос и хотя бы 2 варианта", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    sendOut("", null, null, null, null, q, opts, "", "", "", "");
+                    sendOut("", null, null, null, null, q, opts, "", "", "", "", null, null, "");
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
@@ -212,6 +230,7 @@ public class ChatActivity extends AppCompatActivity {
         if (m.text != null && !m.text.isEmpty()) return m.text;
         if (m.pollQuestion != null && !m.pollQuestion.isEmpty()) return "📊 " + m.pollQuestion;
         if (m.voice != null && !m.voice.isEmpty()) return "Голосовое сообщение";
+        if (m.video != null && !m.video.isEmpty()) return "Видео";
         if (m.audio != null && !m.audio.isEmpty()) return "Аудио: " + (m.audioName == null || m.audioName.isEmpty() ? "файл" : m.audioName);
         if (m.images != null && m.images.size() > 1) return "Фото (" + m.images.size() + ")";
         if (m.images != null && m.images.size() == 1) return "Фото";
@@ -322,8 +341,8 @@ public class ChatActivity extends AppCompatActivity {
                 in.close();
                 f.delete();
                 if (read <= 0) return;
-                String b64 = Base64.getEncoder().encodeToString(buf);
-                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm, "");
+                String b64 = Base64.encodeToString(buf, Base64.DEFAULT);
+                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm, "", null, null, "");
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -333,7 +352,7 @@ public class ChatActivity extends AppCompatActivity {
     private void playMedia(String msgId, String b64, String name) {
         try {
             stopPlayback();
-            byte[] d = Base64.getDecoder().decode(b64);
+            byte[] d = Base64.decode(b64, Base64.DEFAULT);
             String ext = ".mp3";
             if (name != null && name.contains(".")) {
                 ext = name.substring(name.lastIndexOf('.'));
@@ -373,6 +392,7 @@ public class ChatActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         if (!pendingImages.isEmpty()) sb.append("Фото готово: ").append(pendingImages.size()).append(". ");
         if (pendingAudio != null) sb.append("Аудио: ").append(pendingAudioName.isEmpty() ? "файл" : pendingAudioName).append(". ");
+        if (pendingVideo != null) sb.append("Видео приложено. ");
         if (sb.length() == 0) {
             tvChatPhotoState.setVisibility(View.GONE);
         } else {
@@ -406,6 +426,8 @@ public class ChatActivity extends AppCompatActivity {
             }).start();
         } else if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && data != null && data.getData() != null) {
             handleAudioPick(data.getData());
+        } else if (requestCode == REQ_VIDEO && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            handleVideoPick(data.getData());
         }
     }
 
@@ -429,11 +451,61 @@ public class ChatActivity extends AppCompatActivity {
                     runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
                     return;
                 }
-                pendingAudio = Base64.getEncoder().encodeToString(bos.toByteArray());
+                pendingAudio = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
                 pendingAudioName = displayName(uri);
                 runOnUiThread(() -> updateAttachmentHint());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка аудио: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    // видео: читаем по частям с проверкой лимита, base64 — через нативный код,
+    // миниатюру берём первым кадром и пережимаем до 360px
+    private void handleVideoPick(final Uri uri) {
+        new Thread(() -> {
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) return;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                long total = 0;
+                boolean tooBig = false;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_VIDEO_BYTES) { tooBig = true; break; }
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                if (tooBig) {
+                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — выберите покороче или обрежьте", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                String thumb = "";
+                try {
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    mmr.setDataSource(this, uri);
+                    Bitmap frame = mmr.getFrameAtTime(0);
+                    mmr.release();
+                    if (frame != null) {
+                        int w = frame.getWidth(), h = frame.getHeight();
+                        if (Math.max(w, h) > 360) {
+                            float scale = 360f / Math.max(w, h);
+                            frame = Bitmap.createScaledBitmap(frame, Math.round(w * scale), Math.round(h * scale), true);
+                        }
+                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
+                        frame.compress(Bitmap.CompressFormat.JPEG, 60, tb);
+                        thumb = Base64.encodeToString(tb.toByteArray(), Base64.DEFAULT);
+                    }
+                } catch (Exception ignored) {}
+                final String th = thumb;
+                pendingVideo = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                pendingVideoName = displayName(uri);
+                pendingVideoThumb = th;
+                runOnUiThread(() -> updateAttachmentHint());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
     }
@@ -577,15 +649,21 @@ public class ChatActivity extends AppCompatActivity {
                 .show();
     }
 
-    // единая отправка: текст/фото/голос/аудио/опрос/ответ — с мгновенным локальным появлением
+    // единая отправка (старая сигнатура для совместимости)
     private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) {
-        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, "", "", "", "");
+        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, "", "", "", "", null, null, "");
     }
 
+    // единая отправка (с thumb, для совместимости)
     private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName, String thumb) {
+        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName, thumb, null, null, "");
+    }
+
+    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео — с мгновенным локальным появлением
+    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName, String thumb, String video, String videoName, String videoThumb) {
         new Thread(() -> {
             try {
-                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName, thumb);
+                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName, thumb, video, videoName, videoThumb);
                 PikApi.MsgItem local = new PikApi.MsgItem();
                 local.id = key;
                 local.senderId = PikApi.myUid;
@@ -597,6 +675,9 @@ public class ChatActivity extends AppCompatActivity {
                 local.voice = voice == null ? "" : voice;
                 local.audio = audio == null ? "" : audio;
                 local.audioName = audioName == null ? "" : audioName;
+                local.video = video == null ? "" : video;
+                local.videoName = videoName == null ? "" : videoName;
+                local.videoThumb = videoThumb == null ? "" : videoThumb;
                 local.pollQuestion = pollQuestion == null ? "" : pollQuestion;
                 if (pollOptions != null) local.pollOptions = new ArrayList<>(pollOptions);
                 local.replyToId = replyId == null ? "" : replyId;
@@ -639,9 +720,10 @@ public class ChatActivity extends AppCompatActivity {
             editOut(id, text);
             return;
         }
-        if (text.isEmpty() && pendingImages.isEmpty() && pendingAudio == null) return;
+        if (text.isEmpty() && pendingImages.isEmpty() && pendingAudio == null && pendingVideo == null) return;
         final List<String> imgs = new ArrayList<>(pendingImages);
         final String au = pendingAudio, auName = pendingAudioName;
+        final String vd = pendingVideo, vdName = pendingVideoName, vdThumb = pendingVideoThumb;
         final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
         final String th = pendingThumb;
         etMessage.setText("");
@@ -649,9 +731,12 @@ public class ChatActivity extends AppCompatActivity {
         pendingAudio = null;
         pendingAudioName = "";
         pendingThumb = "";
+        pendingVideo = null;
+        pendingVideoName = "";
+        pendingVideoThumb = "";
         cancelBar();
         updateAttachmentHint();
-        sendOut(text, imgs, null, au, auName, null, null, rid, rtx, rnm, th);
+        sendOut(text, imgs, null, au, auName, null, null, rid, rtx, rnm, th, vd, vdName, vdThumb);
     }
 
     // сохранение правки: локально и на сервере
@@ -679,6 +764,41 @@ public class ChatActivity extends AppCompatActivity {
         iv.setImageBitmap(bmp);
         iv.setAdjustViewBounds(true);
         new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
+    }
+
+    // ===================== ПРОСМОТР ВИДЕО =====================
+
+    // видео декодируется во временный файл кеша и играет через VideoView;
+    // в память целиком оно не грузится, файл кеша система чистит сама
+    private void playVideoDialog(final PikApi.MsgItem m) {
+        if (m.video == null || m.video.isEmpty()) return;
+        Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                byte[] d = Base64.decode(m.video, Base64.DEFAULT);
+                final File f = new File(getCacheDir(), "vid_" + m.id + ".mp4");
+                FileOutputStream fo = new FileOutputStream(f);
+                fo.write(d);
+                fo.close();
+                runOnUiThread(() -> {
+                    VideoView vv = new VideoView(ChatActivity.this);
+                    vv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700));
+                    vv.setVideoPath(f.getAbsolutePath());
+                    vv.setMediaController(new android.widget.MediaController(ChatActivity.this));
+                    new AlertDialog.Builder(ChatActivity.this)
+                            .setTitle(m.videoName == null || m.videoName.isEmpty() ? "Видео" : m.videoName)
+                            .setView(vv)
+                            .setPositiveButton("Закрыть", (d2, w2) -> {
+                                vv.stopPlayback();
+                                f.delete();
+                            })
+                            .show();
+                    vv.start();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -717,6 +837,41 @@ public class ChatActivity extends AppCompatActivity {
                 tvQuote.setBackgroundColor(0x33D9E7F7);
                 tvQuote.setPadding(10, 6, 10, 6);
                 bubble.addView(tvQuote);
+            }
+
+            // видео: стоп-кадр с подписью, тап открывает плеер
+            if (m.video != null && !m.video.isEmpty()) {
+                Bitmap vt = (m.videoThumb != null && !m.videoThumb.isEmpty())
+                        ? bmpCache.get(m.id + "_v") : null;
+                if (vt == null && m.videoThumb != null && !m.videoThumb.isEmpty()) {
+                    vt = PikApi.decodeBase64Image(m.videoThumb);
+                    if (vt != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(m.id + "_v", vt); }
+                }
+                if (vt != null) {
+                    LinearLayout vidRow = new LinearLayout(ChatActivity.this);
+                    vidRow.setOrientation(LinearLayout.VERTICAL);
+                    ImageView iv = new ImageView(ChatActivity.this);
+                    iv.setImageBitmap(vt);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    iv.setOnClickListener(v -> playVideoDialog(m));
+                    vidRow.addView(iv);
+                    TextView tvVid = new TextView(ChatActivity.this);
+                    String vn = (m.videoName == null || m.videoName.isEmpty()) ? "Видео" : m.videoName;
+                    tvVid.setText("▶ " + vn);
+                    tvVid.setTextColor(0xFF2A5885); tvVid.setTextSize(13);
+                    tvVid.setOnClickListener(v -> playVideoDialog(m));
+                    vidRow.addView(tvVid);
+                    bubble.addView(vidRow);
+                } else {
+                    Button btnVideo = new Button(ChatActivity.this);
+                    String vn = (m.videoName == null || m.videoName.isEmpty()) ? "Видео" : m.videoName;
+                    btnVideo.setText("▶ " + vn);
+                    btnVideo.setTextSize(14);
+                    btnVideo.setOnClickListener(v -> playVideoDialog(m));
+                    bubble.addView(btnVideo);
+                }
             }
 
             if (m.voice != null && !m.voice.isEmpty()) {
