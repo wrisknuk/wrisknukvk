@@ -543,45 +543,33 @@ public class PikApi {
         try { httpDelete("/pollVotes/" + chatId + "/" + msgId); } catch (Exception ignored) {}
     }
 
-    // ===================== ОПРОСЫ =====================
+        // ===================== ОПРОСЫ =====================
 
     public static Map<Integer, Integer> loadPollCounts(String scopeId, String msgId) throws Exception {
         JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
         Map<Integer, Integer> out = new HashMap<>();
         Iterator<String> it = obj.keys();
         while (it.hasNext()) {
-            String opt = it.next();
-            JSONObject uids = obj.optJSONObject(opt);
-            if (uids != null) {
-                try { out.put(Integer.parseInt(opt), uids.length()); } catch (NumberFormatException ignored) {}
-            }
+            String uid = it.next();
+            int opt = obj.optInt(uid, -1);
+            if (opt < 0) continue; // мусор от старой схемы игнорируем
+            Integer c = out.get(opt);
+            out.put(opt, (c == null ? 0 : c) + 1);
         }
         return out;
     }
 
     public static int loadMyPollVote(String scopeId, String msgId) throws Exception {
         JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String opt = it.next();
-            JSONObject uids = obj.optJSONObject(opt);
-            if (uids != null && uids.has(myUid)) {
-                try { return Integer.parseInt(opt); } catch (NumberFormatException ignored) {}
-            }
-        }
-        return -1;
+        return obj.optInt(myUid, -1);
     }
 
-    // один голос на человека: тап по другому варианту переносит голос
+    // один голос на человека: тап по другому варианту перезаписывает прежний голос
     public static void votePoll(String scopeId, String msgId, int optIdx) throws Exception {
         int my = -1;
         try { my = loadMyPollVote(scopeId, msgId); } catch (Exception ignored) {}
         if (my == optIdx) return;
-        if (my >= 0) {
-            try { httpDelete("/pollVotes/" + scopeId + "/" + msgId + "/" + my + "/" + myUid); } catch (Exception ignored) {}
-        }
-        writeJson("PUT", "/pollVotes/" + scopeId + "/" + msgId + "/" + optIdx + "/" + myUid,
-                new JSONObject().put("v", true));
+        writeRaw("PUT", "/pollVotes/" + scopeId + "/" + msgId + "/" + myUid, String.valueOf(optIdx));
     }
 
     // ===================== РЕАКЦИИ =====================
