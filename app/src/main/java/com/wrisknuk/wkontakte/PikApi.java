@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.util.Base64;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -60,7 +61,10 @@ public class PikApi {
         public String avatar = "";
         public String text = "";
         public String image = "";
+        public List<String> images = new ArrayList<>();
         public String voice = "";
+        public String audio = "";
+        public String audioName = "";
         public long createdAt = 0;
         public boolean mine = false;
         public boolean isMine() { return mine; }
@@ -75,6 +79,10 @@ public class PikApi {
         public String authorAvatar = "";
         public String text = "";
         public String image = "";
+        public List<String> images = new ArrayList<>();
+        public String voice = "";
+        public String audio = "";
+        public String audioName = "";
         public long createdAt = 0;
         public long time = 0;
         public boolean isChannel = false;
@@ -108,7 +116,7 @@ public class PikApi {
     private static final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
             .build();
 
     private static final Map<String, String> userNames = new HashMap<>();
@@ -348,6 +356,20 @@ public class PikApi {
 
     // ===================== СООБЩЕНИЯ =====================
 
+    private static List<String> parseImages(JSONObject f) {
+        List<String> out = new ArrayList<>();
+        String one = f.optString("image", "");
+        if (!one.isEmpty()) out.add(one);
+        JSONArray arr = f.optJSONArray("images");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i, "");
+                if (!s.isEmpty() && !out.contains(s)) out.add(s);
+            }
+        }
+        return out;
+    }
+
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
         String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=200");
         JSONObject obj = asObject(s);
@@ -362,8 +384,11 @@ public class PikApi {
             m.senderName = cachedName(m.senderId);
             m.avatar = cachedUserAvatar(m.senderId);
             m.text = f.optString("text", "");
-            m.image = f.optString("image", "");
+            m.images = parseImages(f);
+            m.image = m.images.isEmpty() ? "" : m.images.get(0);
             m.voice = f.optString("voice", "");
+            m.audio = f.optString("audio", "");
+            m.audioName = f.optString("audioName", "");
             m.createdAt = f.optLong("createdAt");
             m.mine = m.senderId.equals(myUid);
             out.add(m);
@@ -373,28 +398,55 @@ public class PikApi {
     }
 
     public static void sendMessage(String chatId, String text, String image) throws Exception {
-        sendMessage(chatId, text, image, null);
+        List<String> imgs = new ArrayList<>();
+        if (image != null && !image.isEmpty()) imgs.add(image);
+        sendMessage(chatId, text, imgs, null, null, null);
     }
 
     public static void sendMessage(String chatId, String text, String image, String voice) throws Exception {
+        List<String> imgs = new ArrayList<>();
+        if (image != null && !image.isEmpty()) imgs.add(image);
+        sendMessage(chatId, text, imgs, voice, null, null);
+    }
+
+    public static void sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
+        boolean hasAudio = audio != null && !audio.isEmpty();
+        JSONArray imgsArr = new JSONArray();
+        String firstImg = "";
+        if (images != null) {
+            for (String s : images) {
+                if (s == null || s.isEmpty()) continue;
+                imgsArr.put(s);
+                if (firstImg.isEmpty()) firstImg = s;
+            }
+        }
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
                 .put("text", text)
                 .put("senderId", myUid)
                 .put("createdAt", now);
-        if (image != null && !image.isEmpty()) fields.put("image", image);
+        if (imgsArr.length() > 0) {
+            fields.put("images", imgsArr);
+            fields.put("image", firstImg); // совместимость со старыми сборками
+        }
         if (hasVoice) fields.put("voice", voice);
+        if (hasAudio) {
+            fields.put("audio", audio);
+            fields.put("audioName", audioName == null ? "" : audioName);
+        }
         writeJson("POST", "/chats/" + chatId + "/messages", fields);
 
         String preview = text;
         if (preview.isEmpty() && hasVoice) preview = "Голосовое сообщение";
+        if (preview.isEmpty() && hasAudio) preview = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
+        if (preview.isEmpty() && imgsArr.length() > 1) preview = "Фото (" + imgsArr.length() + ")";
         writeJson("PATCH", "/chats/" + chatId, new JSONObject()
                 .put("lastMessage", new JSONObject()
                         .put("text", preview)
                         .put("senderId", myUid)
-                        .put("image", image == null ? "" : image))
+                        .put("image", firstImg))
                 .put("updatedAt", now));
     }
 
@@ -463,7 +515,11 @@ public class PikApi {
         p.authorTitle = p.authorName;
         p.authorAvatar = cachedUserAvatar(p.authorId);
         p.text = f.optString("text", "");
-        p.image = f.optString("image", "");
+        p.images = parseImages(f);
+        p.image = p.images.isEmpty() ? "" : p.images.get(0);
+        p.voice = f.optString("voice", "");
+        p.audio = f.optString("audio", "");
+        p.audioName = f.optString("audioName", "");
         p.createdAt = f.optLong("createdAt");
         p.time = p.createdAt;
         p.channelId = f.optString("channelId", "");
@@ -589,11 +645,26 @@ public class PikApi {
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
+        List<String> imgs = new ArrayList<>();
+        if (image != null && !image.isEmpty()) imgs.add(image);
+        publishChannelPost(channelId, channelName, text, imgs, null, null, null);
+    }
+
+    public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
         // проверка: писать в канал может только владелец
         JSONObject ch = jsonGet("/channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Писать в канал может только владелец");
         long now = System.currentTimeMillis();
         String author = (channelName == null || channelName.isEmpty()) ? ch.optString("name", "") : channelName;
+        JSONArray imgsArr = new JSONArray();
+        String firstImg = "";
+        if (images != null) {
+            for (String s : images) {
+                if (s == null || s.isEmpty()) continue;
+                imgsArr.put(s);
+                if (firstImg.isEmpty()) firstImg = s;
+            }
+        }
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid)
                 .put("authorName", author)
@@ -601,7 +672,15 @@ public class PikApi {
                 .put("text", text == null ? "" : text)
                 .put("createdAt", now)
                 .put("channelId", channelId);
-        if (image != null && !image.isEmpty()) fields.put("image", image);
+        if (imgsArr.length() > 0) {
+            fields.put("images", imgsArr);
+            fields.put("image", firstImg); // совместимость со старыми сборками
+        }
+        if (voice != null && !voice.isEmpty()) fields.put("voice", voice);
+        if (audio != null && !audio.isEmpty()) {
+            fields.put("audio", audio);
+            fields.put("audioName", audioName == null ? "" : audioName);
+        }
         JSONObject resp = writeJson("POST", "/channelPosts/" + channelId, fields);
         String id = resp.optString("name", "");
         if (!id.isEmpty()) writeJson("PUT", "/posts/" + id, fields);
@@ -662,7 +741,11 @@ public class PikApi {
             p.channelId = channelId;
             p.channelName = name;
             p.text = f.optString("text", "");
-            p.image = f.optString("image", "");
+            p.images = parseImages(f);
+            p.image = p.images.isEmpty() ? "" : p.images.get(0);
+            p.voice = f.optString("voice", "");
+            p.audio = f.optString("audio", "");
+            p.audioName = f.optString("audioName", "");
             p.createdAt = f.optLong("createdAt");
             p.isChannel = true;
             p.targetChatId = channelId;
