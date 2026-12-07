@@ -810,17 +810,17 @@ public class PikApi {
 
         final Map<String, JSONObject> raw = new HashMap<>();
         final Object lock = new Object();
-        List<Thread> ts = new ArrayList<>();
+        List<java.util.concurrent.Future<?>> fs = new ArrayList<>();
         for (final String id : ids) {
-            ts.add(pool.submit(() -> {
+            fs.add(pool.submit(() -> {
                 try {
                     JSONObject f = jsonGet("/posts/" + id);
                     synchronized (lock) { if (f.length() > 0) raw.put(id, f); }
                 } catch (Exception ignored) {}
             }));
         }
-        for (Thread t : ts) {
-            try { t.join(); } catch (InterruptedException ignored) {}
+        for (java.util.concurrent.Future<?> f : fs) {
+            try { f.get(); } catch (Exception ignored) {}
         }
         List<PostItem> out = new ArrayList<>();
         for (String id : ids) {
