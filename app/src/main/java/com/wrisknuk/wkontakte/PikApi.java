@@ -60,6 +60,7 @@ public class PikApi {
         public String avatar = "";
         public String text = "";
         public String image = "";
+        public String voice = "";
         public long createdAt = 0;
         public boolean mine = false;
         public boolean isMine() { return mine; }
@@ -362,6 +363,7 @@ public class PikApi {
             m.avatar = cachedUserAvatar(m.senderId);
             m.text = f.optString("text", "");
             m.image = f.optString("image", "");
+            m.voice = f.optString("voice", "");
             m.createdAt = f.optLong("createdAt");
             m.mine = m.senderId.equals(myUid);
             out.add(m);
@@ -371,18 +373,26 @@ public class PikApi {
     }
 
     public static void sendMessage(String chatId, String text, String image) throws Exception {
+        sendMessage(chatId, text, image, null);
+    }
+
+    public static void sendMessage(String chatId, String text, String image, String voice) throws Exception {
         if (text == null) text = "";
+        boolean hasVoice = voice != null && !voice.isEmpty();
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
                 .put("text", text)
                 .put("senderId", myUid)
                 .put("createdAt", now);
         if (image != null && !image.isEmpty()) fields.put("image", image);
+        if (hasVoice) fields.put("voice", voice);
         writeJson("POST", "/chats/" + chatId + "/messages", fields);
 
+        String preview = text;
+        if (preview.isEmpty() && hasVoice) preview = "Голосовое сообщение";
         writeJson("PATCH", "/chats/" + chatId, new JSONObject()
                 .put("lastMessage", new JSONObject()
-                        .put("text", text)
+                        .put("text", preview)
                         .put("senderId", myUid)
                         .put("image", image == null ? "" : image))
                 .put("updatedAt", now));
