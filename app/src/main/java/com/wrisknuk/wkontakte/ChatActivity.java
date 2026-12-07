@@ -114,7 +114,8 @@ public class ChatActivity extends AppCompatActivity {
                 .setItems(new CharSequence[]{
                         "Фото (до " + MAX_PHOTOS + ")",
                         "Аудио (до 6 МБ)",
-                        "Голосовое сообщение"
+                        "Голосовое сообщение",
+                        "Опрос"
                 }, (d, which) -> {
                     if (which == 0) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
@@ -125,7 +126,7 @@ public class ChatActivity extends AppCompatActivity {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("audio/*");
                         startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_AUDIO);
-                    } else {
+                    } else if (which == 2) {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED) {
                             startRecording();
@@ -133,8 +134,43 @@ public class ChatActivity extends AppCompatActivity {
                             ActivityCompat.requestPermissions(this,
                                     new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                         }
+                    } else {
+                        showPollDialog();
                     }
                 })
+                .show();
+    }
+
+    private void showPollDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+        final EditText etQ = new EditText(this);
+        etQ.setHint("Вопрос");
+        box.addView(etQ);
+        final EditText etOpts = new EditText(this);
+        etOpts.setHint("Варианты, каждый с новой строки\n(от 2 до 6)");
+        etOpts.setMinLines(4);
+        etOpts.setGravity(Gravity.TOP);
+        box.addView(etOpts);
+        new AlertDialog.Builder(this)
+                .setTitle("Новый опрос")
+                .setView(box)
+                .setPositiveButton("Отправить", (d, w) -> {
+                    String q = etQ.getText().toString().trim();
+                    List<String> opts = new ArrayList<>();
+                    for (String s : etOpts.getText().toString().split("\n")) {
+                        String t = s.trim();
+                        if (!t.isEmpty()) opts.add(t);
+                        if (opts.size() >= 6) break;
+                    }
+                    if (q.isEmpty() || opts.size() < 2) {
+                        Toast.makeText(this, "Нужен вопрос и хотя бы 2 варианта", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    sendOut("", null, null, null, null, q, opts);
+                })
+                .setNegativeButton("Отмена", null)
                 .show();
     }
 
@@ -220,7 +256,7 @@ public class ChatActivity extends AppCompatActivity {
                 f.delete();
                 if (read <= 0) return;
                 String b64 = Base64.getEncoder().encodeToString(buf);
-                sendOut("", null, b64, null, null);
+                sendOut("", null, b64, null, null, null, null);
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -339,6 +375,18 @@ public class ChatActivity extends AppCompatActivity {
         refreshMessages();
     }
 
+    // подгрузка голосов опроса (фоновый поток, дёшево — килобайты)
+    private void fillPollDataIfNeeded(List<PikApi.MsgItem> list) {
+        for (PikApi.MsgItem m : list) {
+            if (m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollCounts.isEmpty()) {
+                try {
+                    m.pollCounts = PikApi.loadPollCounts(chatId, m.id);
+                    m.myPollVote = PikApi.loadMyPollVote(chatId, m.id);
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
     private void postUpdate() {
         final List<PikApi.MsgItem> snapshot;
         synchronized (messages) { snapshot = new ArrayList<>(messages); }
@@ -378,6 +426,7 @@ public class ChatActivity extends AppCompatActivity {
                     try { up = PikApi.chatUpdatedAt(chatId); } catch (Exception ignored) {}
                     lastUpdatedAt = up;
                     fullLoaded = true;
+                    fillPollDataIfNeeded(messages);
                     postUpdate();
                     return;
                 }
@@ -412,9 +461,25 @@ public class ChatActivity extends AppCompatActivity {
                     if (added) Collections.sort(messages, (a, b) -> Long.compare(a.createdAt, b.createdAt));
                 }
                 lastUpdatedAt = up;
-                if (added) postUpdate();
+                if (added) {
+                    fillPollDataIfNeeded(messages);
+                    postUpdate();
+                }
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void voteFor(PikApi.MsgItem m, int optIdx) {
+        new Thread(() -> {
+            try {
+                PikApi.votePoll(chatId, m.id, optIdx);
+                m.pollCounts = PikApi.loadPollCounts(chatId, m.id);
+                m.myPollVote = PikApi.loadMyPollVote(chatId, m.id);
+                postUpdate();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
     }
@@ -439,11 +504,11 @@ public class ChatActivity extends AppCompatActivity {
                 .show();
     }
 
-    // единая отправка: текст/фото/голос/аудио — с мгновенным локальным появлением
-    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName) {
+    // единая отправка: текст/фото/голос/аудио/опрос — с мгновенным локальным появлением
+    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) {
         new Thread(() -> {
             try {
-                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName);
+                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions);
                 PikApi.MsgItem local = new PikApi.MsgItem();
                 local.id = key;
                 local.senderId = PikApi.myUid;
@@ -454,6 +519,8 @@ public class ChatActivity extends AppCompatActivity {
                 local.voice = voice == null ? "" : voice;
                 local.audio = audio == null ? "" : audio;
                 local.audioName = audioName == null ? "" : audioName;
+                local.pollQuestion = pollQuestion == null ? "" : pollQuestion;
+                if (pollOptions != null) local.pollOptions = new ArrayList<>(pollOptions);
                 local.createdAt = System.currentTimeMillis();
                 local.mine = true;
                 synchronized (messages) {
@@ -464,6 +531,9 @@ public class ChatActivity extends AppCompatActivity {
                         Collections.sort(messages, (a, b) -> Long.compare(a.createdAt, b.createdAt));
                         if (lastKey == null || key.compareTo(lastKey) > 0) lastKey = key;
                     }
+                }
+                if (local.pollQuestion != null && !local.pollQuestion.isEmpty()) {
+                    fillPollDataIfNeeded(messages);
                 }
                 lastUpdatedAt = System.currentTimeMillis();
                 postUpdate();
@@ -483,7 +553,7 @@ public class ChatActivity extends AppCompatActivity {
         pendingAudio = null;
         pendingAudioName = "";
         updateAttachmentHint();
-        sendOut(text, imgs, null, au, auName);
+        sendOut(text, imgs, null, au, auName, null, null);
     }
 
     private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -543,6 +613,23 @@ public class ChatActivity extends AppCompatActivity {
                     }
                 });
                 bubble.addView(btnAudioMsg);
+            }
+
+            if (m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollOptions != null) {
+                TextView tvQ = new TextView(ChatActivity.this);
+                tvQ.setText("📊 " + m.pollQuestion);
+                tvQ.setTextColor(0xFF000000); tvQ.setTextSize(15);
+                bubble.addView(tvQ);
+                for (int i = 0; i < m.pollOptions.size(); i++) {
+                    final int idx = i;
+                    int cnt = 0;
+                    if (m.pollCounts != null && m.pollCounts.containsKey(idx)) cnt = m.pollCounts.get(idx);
+                    Button ob = new Button(ChatActivity.this);
+                    ob.setText(m.pollOptions.get(i) + " · " + cnt + (m.myPollVote == idx ? " ✓" : ""));
+                    ob.setTextSize(14);
+                    ob.setOnClickListener(v -> voteFor(m, idx));
+                    bubble.addView(ob);
+                }
             }
 
             if (m.images != null) {
