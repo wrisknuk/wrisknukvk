@@ -1,15 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFEBEDF0" android:orientation="vertical">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:background="#FF5181B8" android:gravity="center_vertical" android:paddingLeft="8dp" android:paddingRight="12dp">
-        <Button android:id="@+id/btnBack" android:layout_width="wrap_content" android:layout_height="40dp" android:background="#FF3E699A" android:text="←" android:textColor="#FFFFFFFF" android:textSize="16sp" />
-        <TextView android:id="@+id/tvChatTitle" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginLeft="12dp" android:layout_weight="1" android:text="Диалог" android:textColor="#FFFFFFFF" android:textSize="18sp" android:textStyle="bold" />
-        <Button android:id="@+id/btnReloadChat" android:layout_width="44dp" android:layout_height="40dp" android:background="#FF3E699A" android:text="↻" android:textColor="#FFFFFFFF" android:textSize="16sp" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#F5F5F5">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:background="#5181B8"
+        android:gravity="center_vertical">
+
+        <Button
+            android:id="@+id/btnBack"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="←"
+            android:textSize="18sp"
+            android:background="@android:color/transparent"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/tvChatTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Чат"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp" />
+
+        <Button
+            android:id="@+id/btnReloadChat"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="⟳"
+            android:textSize="18sp"
+            android:background="@android:color/transparent"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
-    <ListView android:id="@+id/lvMessages" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp" android:paddingTop="4dp" />
-    <TextView android:id="@+id/tvChatPhotoState" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingLeft="12dp" android:paddingBottom="4dp" android:text="Фото готово к отправке" android:textColor="#FF4B7B3F" android:textSize="13sp" android:visibility="gone" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#FFFFFFFF" android:gravity="center_vertical" android:orientation="horizontal" android:padding="6dp">
-        <EditText android:id="@+id/etMessage" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#FFF2F3F5" android:hint="Сообщение..." android:inputType="textMultiLine" android:maxLines="4" android:padding="10dp" android:textColor="#FF000000" android:textSize="15sp" />
-        <Button android:id="@+id/btnAttachChat" android:layout_width="44dp" android:layout_height="40dp" android:layout_marginLeft="6dp" android:background="#FFE5EBF1" android:text="📷" />
-        <Button android:id="@+id/btnSend" android:layout_width="wrap_content" android:layout_height="40dp" android:layout_marginLeft="6dp" android:background="#FF5181B8" android:text="Отправить" android:textAllCaps="false" android:textColor="#FFFFFFFF" />
+
+    <ListView
+        android:id="@+id/lvMessages"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp" />
+
+    <TextView
+        android:id="@+id/tvChatPhotoState"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:textColor="#5181B8"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="6dp"
+        android:gravity="center_vertical">
+
+        <Button
+            android:id="@+id/btnAttachChat"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:text="📷"
+            android:textSize="18sp"
+            android:padding="0dp" />
+
+        <Button
+            android:id="@+id/btnMic"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:text="🎙"
+            android:textSize="18sp"
+            android:padding="0dp" />
+
+        <EditText
+            android:id="@+id/etMessage"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="Сообщение…"
+            android:maxLines="4"
+            android:inputType="textMultiLine|textCapSentences" />
+
+        <Button
+            android:id="@+id/btnSend"
+            android:layout_width="52dp"
+            android:layout_height="wrap_content"
+            android:text="➤"
+            android:textSize="18sp"
+            android:padding="0dp" />
     </LinearLayout>
 </LinearLayout>
