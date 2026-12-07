@@ -302,25 +302,13 @@ public class PikApi {
         if (s.isEmpty() || s.equals("null")) throw new ApiError("Пользователь @" + username + " не найден");
         String otherUid = s.replace("\"", "");
 
-        // 1) если у меня уже есть чат с этим человеком — используем его
-        //    и заодно дописываем его в список собеседника, если туда не доехал
-        JSONObject myChats = jsonGet("/userChats/" + myUid);
-        Iterator<String> it = myChats.keys();
-        while (it.hasNext()) {
-            String chatId = it.next();
-            JSONObject f = jsonGet("/chats/" + chatId);
-            JSONObject members = f.optJSONObject("members");
-            if (members != null && members.has(otherUid)) {
-                writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
-                return chatId;
-            }
-        }
-
-        // 2) детерминированный id: одинаковый у обоих, кто бы чат ни начал
+        // детерминированный id: одинаковый у обоих, кто бы чат ни начал.
+        // Никакого поиска «существующих» чатов — они и были причиной раскола
         String a = myUid.compareTo(otherUid) < 0 ? myUid : otherUid;
         String b = myUid.compareTo(otherUid) < 0 ? otherUid : myUid;
         String chatId = "dm_" + a + "_" + b;
         long now = System.currentTimeMillis();
+
         JSONObject existing = asObject(httpGet(DB + "/chats/" + chatId + ".json?auth=" + idToken));
         if (existing.length() == 0) {
             writeJson("PUT", "/chats/" + chatId, new JSONObject()
@@ -330,6 +318,29 @@ public class PikApi {
         } else {
             writeJson("PATCH", "/chats/" + chatId, new JSONObject().put("updatedAt", now));
         }
+
+        // вычищаем старые разъехавшиеся полукомнаты с этим человеком
+        JSONObject myChats = jsonGet("/userChats/" + myUid);
+        List<String> oldIds = new ArrayList<>();
+        Iterator<String> it = myChats.keys();
+        while (it.hasNext()) {
+            String oldId = it.next();
+            if (oldId.equals(chatId)) continue;
+            JSONObject f;
+            try { f = jsonGet("/chats/" + oldId); } catch (Exception e) { continue; }
+            if (f.length() == 0) { oldIds.add(oldId); continue; } // мёртвая запись
+            JSONObject members = f.optJSONObject("members");
+            if (members != null && members.has(otherUid)) oldIds.add(oldId);
+        }
+        for (String oldId : oldIds) {
+            // сначала снимаем следы из списков (пока чат жив и правило проходит),
+            // потом удаляем сам узел вместе с сообщениями
+            writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(oldId, JSONObject.NULL));
+            try { writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(oldId, JSONObject.NULL)); } catch (Exception e) {}
+            try { httpDelete("/chats/" + oldId); } catch (Exception e) {}
+        }
+
+        // dm-чат в списках обоих
         writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(chatId, true));
         writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(chatId, true));
         return chatId;
