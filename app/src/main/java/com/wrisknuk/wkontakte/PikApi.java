@@ -71,6 +71,9 @@ public class PikApi {
         public String voice = "";
         public String audio = "";
         public String audioName = "";
+        public String video = "";
+        public String videoName = "";
+        public String videoThumb = "";
         public String pollQuestion = "";
         public List<String> pollOptions = new ArrayList<>();
         public Map<Integer, Integer> pollCounts = new HashMap<>();
@@ -487,6 +490,9 @@ public class PikApi {
         m.voice = f.optString("voice", "");
         m.audio = f.optString("audio", "");
         m.audioName = f.optString("audioName", "");
+        m.video = f.optString("video", "");
+        m.videoName = f.optString("videoName", "");
+        m.videoThumb = f.optString("videoThumb", "");
         m.pollQuestion = f.optString("pollQuestion", "");
         m.pollOptions = parsePollOptions(f);
         m.replyToId = f.optString("replyToId", "");
@@ -571,9 +577,15 @@ public class PikApi {
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb) throws Exception {
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, null, null, null);
+    }
+
+    // полная отправка: фото (до 6), голос, аудио, опрос, ответ-цитата, видео
+    public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb) throws Exception {
         if (text == null) text = "";
         final boolean hasVoice = voice != null && !voice.isEmpty();
         final boolean hasAudio = audio != null && !audio.isEmpty();
+        final boolean hasVideo = video != null && !video.isEmpty();
         final boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
         final boolean hasReply = replyToId != null && !replyToId.isEmpty();
@@ -601,6 +613,11 @@ public class PikApi {
             fields.put("audio", audio);
             fields.put("audioName", audioName == null ? "" : audioName);
         }
+        if (hasVideo) {
+            fields.put("video", video);
+            fields.put("videoName", videoName == null ? "" : videoName);
+            if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
+        }
         if (hasPoll) {
             JSONArray po = new JSONArray();
             for (String s : pollOptions) po.put(s);
@@ -619,6 +636,7 @@ public class PikApi {
         String previewTmp = text;
         if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
         if (previewTmp.isEmpty() && hasVoice) previewTmp = "Голосовое сообщение";
+        if (previewTmp.isEmpty() && hasVideo) previewTmp = "Видео";
         if (previewTmp.isEmpty() && hasAudio) previewTmp = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
         if (previewTmp.isEmpty() && imgsArr.length() > 1) previewTmp = "Фото (" + imgsArr.length() + ")";
         if (previewTmp.isEmpty() && imgsArr.length() == 1) previewTmp = "Фото";
