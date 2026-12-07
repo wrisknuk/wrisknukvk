@@ -62,6 +62,7 @@ public class ChatActivity extends AppCompatActivity {
     private final List<String> pendingImages = new ArrayList<>();
     private String pendingAudio = null;
     private String pendingAudioName = "";
+    private String pendingThumb = "";
     private String pendingReplyId = "";
     private String pendingReplyText = "";
     private String pendingReplyName = "";
@@ -178,7 +179,7 @@ public class ChatActivity extends AppCompatActivity {
                         Toast.makeText(this, "Нужен вопрос и хотя бы 2 варианта", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    sendOut("", null, null, null, null, q, opts);
+                    sendOut("", null, null, null, null, q, opts, "", "", "", "");
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
@@ -322,7 +323,7 @@ public class ChatActivity extends AppCompatActivity {
                 f.delete();
                 if (read <= 0) return;
                 String b64 = Base64.getEncoder().encodeToString(buf);
-                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm);
+                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm, "");
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -338,20 +339,23 @@ public class ChatActivity extends AppCompatActivity {
                 ext = name.substring(name.lastIndexOf('.'));
                 if (ext.length() > 8) ext = ".mp3";
             }
-            File f = new File(getCacheDir(), "play_" + msgId + ext);
+            final File f = new File(getCacheDir(), "play_" + msgId + ext);
             FileOutputStream fo = new FileOutputStream(f);
             fo.write(d);
             fo.close();
-            player = new MediaPlayer();
-            player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            player.setDataSource(f.getAbsolutePath());
-            player.prepare();
-            player.setOnCompletionListener(mp -> {
-                playingId = "";
-                if (player != null) { player.release(); player = null; }
-            });
-            player.start();
+            final MediaPlayer mp = new MediaPlayer();
+            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            player = mp;
             playingId = msgId;
+            // prepareAsync вместо prepare — UI не замирает на больших файлах
+            mp.setDataSource(f.getAbsolutePath());
+            mp.setOnPreparedListener(p -> p.start());
+            mp.setOnCompletionListener(p -> {
+                playingId = "";
+                p.release();
+                if (player == p) player = null;
+            });
+            mp.prepareAsync();
         } catch (Exception e) {
             Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
@@ -392,8 +396,11 @@ public class ChatActivity extends AppCompatActivity {
             new Thread(() -> {
                 for (Uri u : uris) {
                     if (pendingImages.size() >= MAX_PHOTOS) break;
-                    String b64 = PikApi.compressUriToBase64(this, u, 900);
-                    if (!b64.isEmpty()) pendingImages.add(b64);
+                    String[] ft = PikApi.compressPost(this, u);
+                    String b64 = ft[0];
+                    if (b64.isEmpty()) continue;
+                    if (pendingImages.isEmpty()) pendingThumb = ft[1];
+                    pendingImages.add(b64);
                 }
                 runOnUiThread(() -> updateAttachmentHint());
             }).start();
@@ -572,13 +579,13 @@ public class ChatActivity extends AppCompatActivity {
 
     // единая отправка: текст/фото/голос/аудио/опрос/ответ — с мгновенным локальным появлением
     private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions) {
-        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, "", "", "");
+        sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, "", "", "", "");
     }
 
-    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName) {
+    private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName, String thumb) {
         new Thread(() -> {
             try {
-                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName);
+                String key = PikApi.sendMessage(chatId, text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName, thumb);
                 PikApi.MsgItem local = new PikApi.MsgItem();
                 local.id = key;
                 local.senderId = PikApi.myUid;
@@ -586,6 +593,7 @@ public class ChatActivity extends AppCompatActivity {
                 local.text = text == null ? "" : text;
                 if (imgs != null) local.images = new ArrayList<>(imgs);
                 local.image = (local.images.isEmpty()) ? "" : local.images.get(0);
+                local.thumb = thumb == null ? "" : thumb;
                 local.voice = voice == null ? "" : voice;
                 local.audio = audio == null ? "" : audio;
                 local.audioName = audioName == null ? "" : audioName;
@@ -635,13 +643,15 @@ public class ChatActivity extends AppCompatActivity {
         final List<String> imgs = new ArrayList<>(pendingImages);
         final String au = pendingAudio, auName = pendingAudioName;
         final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
+        final String th = pendingThumb;
         etMessage.setText("");
         pendingImages.clear();
         pendingAudio = null;
         pendingAudioName = "";
+        pendingThumb = "";
         cancelBar();
         updateAttachmentHint();
-        sendOut(text, imgs, null, au, auName, null, null, rid, rtx, rnm);
+        sendOut(text, imgs, null, au, auName, null, null, rid, rtx, rnm, th);
     }
 
     // сохранение правки: локально и на сервере
@@ -659,6 +669,16 @@ public class ChatActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка правки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         }).start();
+    }
+
+    private void showFullImage(String b64) {
+        if (b64 == null || b64.isEmpty()) return;
+        Bitmap bmp = PikApi.decodeBase64Image(b64);
+        if (bmp == null) return;
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(bmp);
+        iv.setAdjustViewBounds(true);
+        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
     }
 
     private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
@@ -681,7 +701,8 @@ public class ChatActivity extends AppCompatActivity {
             bubble.setBackgroundColor(m.mine ? 0xFFD9E7F7 : 0xFFFFFFFF);
 
             TextView tvSender = new TextView(ChatActivity.this);
-            tvSender.setText(m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName));
+            String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
+            tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt));
             tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
             bubble.addView(tvSender);
 
@@ -750,18 +771,40 @@ public class ChatActivity extends AppCompatActivity {
                 }
             }
 
-            if (m.images != null) {
-                int imgIdx = 0;
-                for (String b64 : m.images) {
-                    String ck = m.id + "_" + imgIdx;
-                    imgIdx++;
+            if (m.images != null && !m.images.isEmpty()) {
+                // первое фото — миниатюра, тап открывает полное
+                Bitmap t = null;
+                if (m.thumb != null && !m.thumb.isEmpty()) {
+                    t = bmpCache.get(m.id + "_t");
+                    if (t == null) {
+                        t = PikApi.decodeBase64Image(m.thumb);
+                        if (t != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(m.id + "_t", t); }
+                    }
+                }
+                if (t == null) {
+                    String ck = m.id + "_0";
+                    t = bmpCache.get(ck);
+                    if (t == null && !m.image.isEmpty()) {
+                        t = PikApi.decodeBase64Image(m.image);
+                        if (t != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(ck, t); }
+                    }
+                }
+                if (t != null) {
+                    ImageView iv = new ImageView(ChatActivity.this);
+                    iv.setImageBitmap(t);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    final String full = m.image;
+                    iv.setOnClickListener(v -> showFullImage(full));
+                    bubble.addView(iv);
+                }
+                for (int i = 1; i < m.images.size(); i++) {
+                    String ck = m.id + "_" + i;
                     Bitmap bmp = bmpCache.get(ck);
                     if (bmp == null) {
-                        bmp = PikApi.decodeBase64Image(b64);
-                        if (bmp != null) {
-                            if (bmpCache.size() > 300) bmpCache.clear();
-                            bmpCache.put(ck, bmp);
-                        }
+                        bmp = PikApi.decodeBase64Image(m.images.get(i));
+                        if (bmp != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(ck, bmp); }
                     }
                     if (bmp != null) {
                         ImageView iv = new ImageView(ChatActivity.this);
@@ -769,6 +812,8 @@ public class ChatActivity extends AppCompatActivity {
                         iv.setAdjustViewBounds(true);
                         iv.setMaxHeight(500);
                         iv.setPadding(0, 4, 0, 4);
+                        final String full = m.images.get(i);
+                        iv.setOnClickListener(v -> showFullImage(full));
                         bubble.addView(iv);
                     }
                 }
