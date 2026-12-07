@@ -1223,7 +1223,7 @@ public class MainActivity extends AppCompatActivity {
             card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
             outer.addView(card);
 
-            // автор
+            // автор: тап по имени/аватару — в канал (для канальных постов) или в профиль автора
             LinearLayout authorRow = new LinearLayout(MainActivity.this);
             authorRow.setOrientation(LinearLayout.HORIZONTAL);
             authorRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1235,14 +1235,13 @@ public class MainActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(72, 72);
                 ap.setMargins(0, 0, 12, 0);
                 iv.setLayoutParams(ap);
+                iv.setOnClickListener(v -> openAuthorOrChannel(p));
                 authorRow.addView(iv);
             }
             TextView tvAuthor = new TextView(MainActivity.this);
             tvAuthor.setText(p.authorTitle == null || p.authorTitle.isEmpty() ? "Автор" : p.authorTitle);
             tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(14);
-            tvAuthor.setOnClickListener(v -> {
-                if (!p.isChannel && p.authorId != null && !p.authorId.isEmpty()) openOtherProfile(p.authorId);
-            });
+            tvAuthor.setOnClickListener(v -> openAuthorOrChannel(p));
             authorRow.addView(tvAuthor);
             card.addView(authorRow);
 
@@ -1349,6 +1348,15 @@ public class MainActivity extends AppCompatActivity {
             card.addView(reactRow);
 
             return outer;
+        }
+    }
+
+    // тап по автору поста: канальный пост ведёт в канал, обычный — в профиль автора
+    private void openAuthorOrChannel(final PikApi.PostItem p) {
+        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+            openChannel(p.channelId, p.channelName);
+        } else if (p.authorId != null && !p.authorId.isEmpty()) {
+            openOtherProfile(p.authorId);
         }
     }
 }
