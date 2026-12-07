@@ -38,7 +38,6 @@ import java.util.Base64;
 import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
-    private static final int REQ_WALL_PHOTO = 101;
     private static final int REQ_AVATAR_PHOTO = 102;
     private static final int REQ_CHANNEL_PHOTO = 103;
     private static final int REQ_CHANNEL_AVATAR = 104;
@@ -57,19 +56,18 @@ public class MainActivity extends AppCompatActivity {
     private List<PikApi.ChannelItem> channels = new ArrayList<>();
     private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
     private EditText etSearchUser, etStatus, etWallPost;
-    private String pendingWallImage = null;
-    private String pendingWallThumb = null;
+    private String currentWallScope = null; // чья стена открыта (для реакций чужих постов не нужно, лишний запас)
 
-    // вложения публикации канала
-    private final List<String> pendingChannelImages = new ArrayList<>();
-    private String pendingChannelVoice = null;
-    private String pendingChannelAudio = null;
-    private String pendingChannelAudioName = "";
-    private String pendingChannelThumb = null;
-    private String pendingChannelPollQuestion = null;
-    private List<String> pendingChannelPollOptions = null;
-    private TextView tvChannelAttachState = null; // живёт, пока открыт диалог публикации
-    private Button btnClipInDialog = null;       // скрепка внутри диалога
+    // вложения публикации (общие для стены и каналов)
+    private final List<String> pendingImages = new ArrayList<>();
+    private String pendingVoice = null;
+    private String pendingAudio = null;
+    private String pendingAudioName = "";
+    private String pendingThumb = null;
+    private String pendingPollQuestion = null;
+    private List<String> pendingPollOptions = null;
+    private TextView tvAttachState = null; // живёт, пока открыт диалог публикации
+    private Button btnClipInDialog = null; // скрепка внутри диалога
 
     private PostAdapter wallAdapter, recsAdapter, channelPostsAdapter, otherWallAdapter;
     private final java.util.Map<String, Bitmap> bmpCache = new java.util.HashMap<>();
@@ -84,11 +82,11 @@ public class MainActivity extends AppCompatActivity {
     private String currentSection = "messages";
     private String prevSection = "messages";
 
-    // запись голоса (каналы)
+    // запись голоса
     private MediaRecorder recorder;
     private String voicePath;
     private boolean recording = false;
-    // воспроизведение (лента и каналы)
+    // воспроизведение (лента, каналы, стены)
     private MediaPlayer player;
     private String playingId = "";
 
@@ -144,7 +142,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnCreateChannel).setOnClickListener(v -> showCreateChannelDialog());
         findViewById(R.id.btnChannelBack).setOnClickListener(v -> showChannelList());
         findViewById(R.id.btnChannelPost).setOnClickListener(v -> showChannelPostDialog());
-        findViewById(R.id.btnChannelAttach).setOnClickListener(v -> pickChannelPhotos());
+        findViewById(R.id.btnChannelAttach).setOnClickListener(v -> { if (recording) { stopRecording(true); return; } showAttachMenu(); });
         findViewById(R.id.btnSubscribe).setOnClickListener(v -> toggleSubscribe());
         findViewById(R.id.btnRefreshChannels).setOnClickListener(v -> { if (inChannelView) loadChannelPosts(); else loadChannels(); });
         findViewById(R.id.btnOtherBack).setOnClickListener(v -> showSection(prevSection));
@@ -164,14 +162,28 @@ public class MainActivity extends AppCompatActivity {
             }).start();
         });
         findViewById(R.id.btnChangeAvatar).setOnClickListener(v -> pickImage(REQ_AVATAR_PHOTO));
-        findViewById(R.id.btnWallAttach).setOnClickListener(v -> pickImage(REQ_WALL_PHOTO));
+        findViewById(R.id.btnWallAttach).setOnClickListener(v -> {
+            if (recording) { stopRecording(true); return; }
+            showAttachMenu();
+        });
         findViewById(R.id.btnWallSend).setOnClickListener(v -> {
-            String txt = etWallPost.getText().toString().trim(), img = pendingWallImage, th = pendingWallThumb;
-            if (txt.isEmpty() && img == null) return;
-            etWallPost.setText(""); pendingWallImage = null; pendingWallThumb = null; tvWallPhotoState.setVisibility(View.GONE);
+            final String txt = etWallPost.getText().toString().trim();
+            if (txt.isEmpty() && pendingImages.isEmpty() && pendingVoice == null
+                    && pendingAudio == null && pendingPollQuestion == null) return;
+            etWallPost.setText("");
+            final List<String> imgs = new ArrayList<>(pendingImages);
+            final String vc = pendingVoice, au = pendingAudio, auName = pendingAudioName;
+            final String pq = pendingPollQuestion;
+            final List<String> po = pendingPollOptions;
+            final String th = pendingThumb;
+            clearPending();
             new Thread(() -> {
-                try { PikApi.publishWallPost(txt, img, th); loadWall(); }
-                catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show()); }
+                try {
+                    PikApi.publishWallPost(txt, imgs, vc, au, auName, pq, po, th);
+                    loadWall();
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + rootMessage(e), Toast.LENGTH_SHORT).show());
+                }
             }).start();
         });
 
@@ -197,6 +209,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         });
 
+        clearPending();
         updateHeaderInfo();
         showSection("messages");
     }
@@ -288,6 +301,7 @@ public class MainActivity extends AppCompatActivity {
             try {
                 final PikApi.UserInfoItem u = PikApi.loadUserInfo(uid);
                 final List<PikApi.PostItem> wall = PikApi.loadUserWall(uid);
+                enrichPosts(wall);
                 runOnUiThread(() -> {
                     if (!"user".equals(currentSection)) return;
                     String n = u.name.isEmpty() ? "Профиль" : u.name;
@@ -327,14 +341,7 @@ public class MainActivity extends AppCompatActivity {
         currentChannelId = channelId;
         currentSection = "channels";
         showOnly("channels");
-        pendingChannelImages.clear();
-        pendingChannelVoice = null;
-        pendingChannelAudio = null;
-        pendingChannelAudioName = "";
-        pendingChannelThumb = null;
-        pendingChannelPollQuestion = null;
-        pendingChannelPollOptions = null;
-        tvChannelPhotoState.setVisibility(View.GONE);
+        clearPending();
         String n = (fallbackName == null || fallbackName.isEmpty()) ? "Канал" : fallbackName;
         tvTopTitle.setText(n);
         findViewById(R.id.btnCreateChannel).setVisibility(View.GONE);
@@ -517,41 +524,50 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    // один GET на канал для реакций + один для голосов, вместо запроса на каждый пост
+    // scope реакций и опросов: канальные посты — channelId, посты стены — uid автора
+    private String scopeOf(PikApi.PostItem p) {
+        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) return p.channelId;
+        if (p.authorId != null && !p.authorId.isEmpty()) return p.authorId;
+        return "";
+    }
+
+    // один GET на scope (канал или автора) для реакций + один для голосов, вместо запроса на каждый пост
     private void enrichPosts(List<PikApi.PostItem> posts) {
-        java.util.Map<String, java.util.Map<String, PikApi.ReactionInfo>> reactsByChannel = new java.util.HashMap<>();
-        java.util.Map<String, java.util.Map<String, java.util.Map<Integer, Integer>>> votesByChannel = new java.util.HashMap<>();
-        java.util.Map<String, java.util.Map<String, Integer>> myVotesByChannel = new java.util.HashMap<>();
+        java.util.Map<String, java.util.Map<String, PikApi.ReactionInfo>> reactsByScope = new java.util.HashMap<>();
+        java.util.Map<String, java.util.Map<String, java.util.Map<Integer, Integer>>> votesByScope = new java.util.HashMap<>();
+        java.util.Map<String, java.util.Map<String, Integer>> myVotesByScope = new java.util.HashMap<>();
         for (PikApi.PostItem p : posts) {
-            if (!p.isChannel || p.channelId == null) continue;
+            String scope = scopeOf(p);
+            if (scope.isEmpty()) continue;
             try {
-                if (!reactsByChannel.containsKey(p.channelId)) {
-                    reactsByChannel.put(p.channelId, PikApi.loadAllReactions(p.channelId));
+                if (!reactsByScope.containsKey(scope)) {
+                    reactsByScope.put(scope, PikApi.loadAllReactions(scope));
                 }
-            } catch (Exception ignored) { reactsByChannel.put(p.channelId, new java.util.HashMap<>()); }
+            } catch (Exception ignored) { reactsByScope.put(scope, new java.util.HashMap<>()); }
             try {
-                if (!votesByChannel.containsKey(p.channelId)) {
-                    votesByChannel.put(p.channelId, PikApi.loadAllPollVotes(p.channelId));
-                    myVotesByChannel.put(p.channelId, PikApi.loadMyPollVotes(p.channelId));
+                if (!votesByScope.containsKey(scope)) {
+                    votesByScope.put(scope, PikApi.loadAllPollVotes(scope));
+                    myVotesByScope.put(scope, PikApi.loadMyPollVotes(scope));
                 }
             } catch (Exception ignored) {
-                votesByChannel.put(p.channelId, new java.util.HashMap<>());
-                myVotesByChannel.put(p.channelId, new java.util.HashMap<>());
+                votesByScope.put(scope, new java.util.HashMap<>());
+                myVotesByScope.put(scope, new java.util.HashMap<>());
             }
         }
         for (PikApi.PostItem p : posts) {
-            if (!p.isChannel || p.channelId == null) continue;
-            java.util.Map<String, PikApi.ReactionInfo> rr = reactsByChannel.get(p.channelId);
+            String scope = scopeOf(p);
+            if (scope.isEmpty()) continue;
+            java.util.Map<String, PikApi.ReactionInfo> rr = reactsByScope.get(scope);
             if (rr != null) {
                 PikApi.ReactionInfo ri = rr.get(p.id);
                 if (ri != null) { p.reactionCounts = ri.counts; p.myReaction = ri.mine; }
             }
-            java.util.Map<String, java.util.Map<Integer, Integer>> vv = votesByChannel.get(p.channelId);
+            java.util.Map<String, java.util.Map<Integer, Integer>> vv = votesByScope.get(scope);
             if (vv != null) {
                 java.util.Map<Integer, Integer> c = vv.get(p.id);
                 if (c != null) p.pollCounts = c;
             }
-            java.util.Map<String, Integer> mv = myVotesByChannel.get(p.channelId);
+            java.util.Map<String, Integer> mv = myVotesByScope.get(scope);
             if (mv != null && mv.containsKey(p.id)) p.myPollVote = mv.get(p.id);
         }
     }
@@ -561,6 +577,7 @@ public class MainActivity extends AppCompatActivity {
         if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
         else if ("recs".equals(currentSection)) loadRecs();
         else if ("profile".equals(currentSection)) loadWall();
+        else if ("user".equals(currentSection)) openOtherProfile(PikApi.myUid);
     }
 
     private void showCreateChannelDialog() {
@@ -647,7 +664,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // ===== ЧАСТЬ 2 ПРОДОЛЖАЕТСЯ ЗДЕСЬ — НЕ СТАВЬ ЗАКРЫВАЮЩЕЙ СКОБКИ КЛАССА =====
     // ===================== ЗАГРУЗКИ =====================
 
     private void loadChats() {
@@ -665,6 +681,7 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 final List<PikApi.PostItem> posts = PikApi.loadMyWall();
+                enrichPosts(posts);
                 runOnUiThread(() -> {
                     wallAdapter = new PostAdapter(posts);
                     lvWall.setAdapter(wallAdapter);
@@ -709,9 +726,9 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    // ===================== ПУБЛИКАЦИЯ В КАНАЛЕ =====================
+    // ===================== ПУБЛИКАЦИЯ: ОБЩИЕ ВЛОЖЕНИЯ =====================
 
-    private void pickChannelPhotos() {
+    private void pickPhotos() {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("image/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -738,35 +755,43 @@ public class MainActivity extends AppCompatActivity {
 
     private String buildAttachSummary() {
         StringBuilder sb = new StringBuilder();
-        if (!pendingChannelImages.isEmpty()) sb.append("Фото: ").append(pendingChannelImages.size()).append(". ");
-        if (pendingChannelVoice != null) sb.append("Голос приложен. ");
-        if (pendingChannelAudio != null) sb.append("Аудио: ").append(pendingChannelAudioName.isEmpty() ? "файл" : pendingChannelAudioName).append(". ");
-        if (pendingChannelPollQuestion != null) sb.append("Опрос: ").append(pendingChannelPollQuestion).append(". ");
+        if (!pendingImages.isEmpty()) sb.append("Фото: ").append(pendingImages.size()).append(". ");
+        if (pendingVoice != null) sb.append("Голос приложен. ");
+        if (pendingAudio != null) sb.append("Аудио: ").append(pendingAudioName.isEmpty() ? "файл" : pendingAudioName).append(". ");
+        if (pendingPollQuestion != null) sb.append("Опрос: ").append(pendingPollQuestion).append(". ");
         return sb.toString().trim();
     }
 
-    private void updateChannelAttachHint() {
+    private void updateAttachHint() {
         String s = buildAttachSummary();
-        if (tvChannelAttachState != null) tvChannelAttachState.setText(s.isEmpty() ? "Вложений нет" : s);
-        if (s.isEmpty()) tvChannelPhotoState.setVisibility(View.GONE);
-        else { tvChannelPhotoState.setText(s); tvChannelPhotoState.setVisibility(View.VISIBLE); }
+        if (s.isEmpty()) {
+            tvWallPhotoState.setVisibility(View.GONE);
+            tvChannelPhotoState.setVisibility(View.GONE);
+        } else {
+            tvWallPhotoState.setText(s);
+            tvWallPhotoState.setVisibility(View.VISIBLE);
+            tvChannelPhotoState.setText(s);
+            tvChannelPhotoState.setVisibility(View.VISIBLE);
+        }
+        if (tvAttachState != null) tvAttachState.setText(s.isEmpty() ? "Вложений нет" : s);
     }
 
-    private void showChannelAttachMenu() {
+    private void showAttachMenu() {
         new AlertDialog.Builder(this)
                 .setTitle("Прикрепить")
                 .setItems(new CharSequence[]{
                         "Фото (до " + MAX_PHOTOS + ")",
                         "Аудио (до 6 МБ)",
-                        "Голосовое сообщение"
+                        "Голосовое сообщение",
+                        "Опрос"
                 }, (d, which) -> {
                     if (which == 0) {
-                        pickChannelPhotos();
+                        pickPhotos();
                     } else if (which == 1) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("audio/*");
                         startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_CHANNEL_AUDIO);
-                    } else {
+                    } else if (which == 2) {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED) {
                             startRecording();
@@ -774,12 +799,14 @@ public class MainActivity extends AppCompatActivity {
                             ActivityCompat.requestPermissions(this,
                                     new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                         }
+                    } else {
+                        showPollDialog();
                     }
                 })
                 .show();
     }
 
-    private void showChannelPollDialog() {
+    private void showPollDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
@@ -806,9 +833,9 @@ public class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "Нужен вопрос и хотя бы 2 варианта", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    pendingChannelPollQuestion = q;
-                    pendingChannelPollOptions = opts;
-                    updateChannelAttachHint();
+                    pendingPollQuestion = q;
+                    pendingPollOptions = opts;
+                    updateAttachHint();
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
@@ -819,11 +846,11 @@ public class MainActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
 
-        tvChannelAttachState = new TextView(this);
-        tvChannelAttachState.setTextSize(12);
-        tvChannelAttachState.setTextColor(0xFF5181B8);
-        tvChannelAttachState.setText(buildAttachSummary().isEmpty() ? "Вложений нет" : buildAttachSummary());
-        box.addView(tvChannelAttachState);
+        tvAttachState = new TextView(this);
+        tvAttachState.setTextSize(12);
+        tvAttachState.setTextColor(0xFF5181B8);
+        tvAttachState.setText(buildAttachSummary().isEmpty() ? "Вложений нет" : buildAttachSummary());
+        box.addView(tvAttachState);
 
         final EditText etText = new EditText(this);
         etText.setHint("Текст поста");
@@ -837,12 +864,12 @@ public class MainActivity extends AppCompatActivity {
         btnClipInDialog.setText("📎");
         btnClipInDialog.setOnClickListener(v -> {
             if (recording) { stopRecording(true); return; }
-            showChannelAttachMenu();
+            showAttachMenu();
         });
         rowBtns.addView(btnClipInDialog);
         Button btnPoll = new Button(this);
         btnPoll.setText("📊");
-        btnPoll.setOnClickListener(v -> showChannelPollDialog());
+        btnPoll.setOnClickListener(v -> showPollDialog());
         rowBtns.addView(btnPoll);
         box.addView(rowBtns);
 
@@ -851,18 +878,18 @@ public class MainActivity extends AppCompatActivity {
                 .setView(box)
                 .setPositiveButton("Опубликовать", (d, w) -> {
                     String text = etText.getText().toString().trim();
-                    if (text.isEmpty() && pendingChannelImages.isEmpty() && pendingChannelVoice == null
-                            && pendingChannelAudio == null && pendingChannelPollQuestion == null) {
+                    if (text.isEmpty() && pendingImages.isEmpty() && pendingVoice == null
+                            && pendingAudio == null && pendingPollQuestion == null) {
                         Toast.makeText(this, "Пусто — нечего публиковать", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    final List<String> imgs = new ArrayList<>(pendingChannelImages);
-                    final String vc = pendingChannelVoice, au = pendingChannelAudio, auName = pendingChannelAudioName;
-                    final String pq = pendingChannelPollQuestion;
-                    final List<String> po = pendingChannelPollOptions;
-                    final String th = pendingChannelThumb;
-                    clearChannelPending();
-                    tvChannelAttachState = null;
+                    final List<String> imgs = new ArrayList<>(pendingImages);
+                    final String vc = pendingVoice, au = pendingAudio, auName = pendingAudioName;
+                    final String pq = pendingPollQuestion;
+                    final List<String> po = pendingPollOptions;
+                    final String th = pendingThumb;
+                    clearPending();
+                    tvAttachState = null;
                     btnClipInDialog = null;
                     new Thread(() -> {
                         try {
@@ -874,23 +901,24 @@ public class MainActivity extends AppCompatActivity {
                     }).start();
                 })
                 .setNegativeButton("Отмена", (d, w) -> {
-                    clearChannelPending();
-                    tvChannelAttachState = null;
+                    clearPending();
+                    tvAttachState = null;
                     btnClipInDialog = null;
                 })
                 .show();
     }
 
-    private void clearChannelPending() {
-        pendingChannelImages.clear();
-        pendingChannelVoice = null;
-        pendingChannelAudio = null;
-        pendingChannelAudioName = "";
-        pendingChannelThumb = null;
-        pendingChannelPollQuestion = null;
-        pendingChannelPollOptions = null;
+    private void clearPending() {
+        pendingImages.clear();
+        pendingVoice = null;
+        pendingAudio = null;
+        pendingAudioName = "";
+        pendingThumb = null;
+        pendingPollQuestion = null;
+        pendingPollOptions = null;
+        tvWallPhotoState.setVisibility(View.GONE);
         tvChannelPhotoState.setVisibility(View.GONE);
-        updateChannelAttachHint();
+        updateAttachHint();
     }
 
     // ===================== ЗАПИСЬ И ПЛЕЕР =====================
@@ -912,7 +940,7 @@ public class MainActivity extends AppCompatActivity {
             voicePath = f.getAbsolutePath();
             recording = true;
             if (btnClipInDialog != null) btnClipInDialog.setText("■");
-            updateChannelAttachHint();
+            updateAttachHint();
         } catch (Exception e) {
             recording = false;
             if (btnClipInDialog != null) btnClipInDialog.setText("📎");
@@ -942,8 +970,8 @@ public class MainActivity extends AppCompatActivity {
                 in.close();
                 f.delete();
                 if (read <= 0) return;
-                pendingChannelVoice = Base64.getEncoder().encodeToString(buf);
-                runOnUiThread(() -> updateChannelAttachHint());
+                pendingVoice = Base64.getEncoder().encodeToString(buf);
+                runOnUiThread(() -> updateAttachHint());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка записи: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -1006,21 +1034,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
-        if (requestCode == REQ_WALL_PHOTO) {
-            final Uri uri = data.getData();
-            if (uri == null) return;
-            new Thread(() -> {
-                String[] ft = PikApi.compressPost(this, uri);
-                pendingWallImage = ft[0];
-                pendingWallThumb = ft[1];
-                runOnUiThread(() -> {
-                    if (pendingWallImage != null && !pendingWallImage.isEmpty()) {
-                        tvWallPhotoState.setText("Фото прикреплено");
-                        tvWallPhotoState.setVisibility(View.VISIBLE);
-                    }
-                });
-            }).start();
-        } else if (requestCode == REQ_AVATAR_PHOTO) {
+        if (requestCode == REQ_AVATAR_PHOTO) {
             final Uri uri = data.getData();
             if (uri == null) return;
             new Thread(() -> {
@@ -1054,20 +1068,20 @@ public class MainActivity extends AppCompatActivity {
             if (uris.isEmpty()) return;
             new Thread(() -> {
                 for (Uri u : uris) {
-                    if (pendingChannelImages.size() >= MAX_PHOTOS) break;
+                    if (pendingImages.size() >= MAX_PHOTOS) break;
                     String[] ft = PikApi.compressPost(this, u);
                     if (ft[0].isEmpty()) continue;
-                    if (pendingChannelImages.isEmpty()) pendingChannelThumb = ft[1];
-                    pendingChannelImages.add(ft[0]);
+                    if (pendingImages.isEmpty()) pendingThumb = ft[1];
+                    pendingImages.add(ft[0]);
                 }
-                runOnUiThread(() -> updateChannelAttachHint());
+                runOnUiThread(() -> updateAttachHint());
             }).start();
         } else if (requestCode == REQ_CHANNEL_AUDIO) {
-            handleChannelAudioPick(data.getData());
+            handleAudioPick(data.getData());
         }
     }
 
-    private void handleChannelAudioPick(final Uri uri) {
+    private void handleAudioPick(final Uri uri) {
         new Thread(() -> {
             try {
                 InputStream in = getContentResolver().openInputStream(uri);
@@ -1087,9 +1101,9 @@ public class MainActivity extends AppCompatActivity {
                     runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
                     return;
                 }
-                pendingChannelAudio = Base64.getEncoder().encodeToString(bos.toByteArray());
-                pendingChannelAudioName = displayName(uri);
-                runOnUiThread(() -> updateChannelAttachHint());
+                pendingAudio = Base64.getEncoder().encodeToString(bos.toByteArray());
+                pendingAudioName = displayName(uri);
+                runOnUiThread(() -> updateAttachHint());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка аудио: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
@@ -1108,9 +1122,11 @@ public class MainActivity extends AppCompatActivity {
     // ===================== ВЗАИМОДЕЙСТВИЯ С ПОСТАМИ =====================
 
     private void toggleReactionFor(final PikApi.PostItem p, final String emoji) {
+        final String scope = scopeOf(p);
+        if (scope.isEmpty()) return;
         new Thread(() -> {
             try {
-                PikApi.toggleReaction(p.channelId, p.id, emoji);
+                PikApi.toggleReaction(scope, p.id, emoji);
                 runOnUiThread(() -> reloadCurrentList());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -1119,9 +1135,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void votePost(final PikApi.PostItem p, final int optIdx) {
+        final String scope = scopeOf(p);
+        if (scope.isEmpty()) return;
         new Thread(() -> {
             try {
-                PikApi.votePoll(p.channelId, p.id, optIdx);
+                PikApi.votePoll(scope, p.id, optIdx);
                 runOnUiThread(() -> reloadCurrentList());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -1287,7 +1305,8 @@ public class MainActivity extends AppCompatActivity {
                     int cnt = 0;
                     if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
                     Button ob = new Button(MainActivity.this);
-                    ob.setText(p.pollOptions.get(i) + " · " + cnt + (p.myPollVote == idx ? " ✓" : ""));
+                    boolean mineVote = p.myPollVote != null && p.myPollVote == idx;
+                    ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
                     ob.setTextSize(14);
                     ob.setOnClickListener(v -> votePost(p, idx));
                     card.addView(ob);
@@ -1330,7 +1349,7 @@ public class MainActivity extends AppCompatActivity {
                 card.addView(tvText);
             }
 
-            // реакции (в каналах)
+            // реакции: в каналах и на стенах
             LinearLayout reactRow = new LinearLayout(MainActivity.this);
             reactRow.setOrientation(LinearLayout.HORIZONTAL);
             for (final String em : REACTIONS) {
@@ -1341,7 +1360,7 @@ public class MainActivity extends AppCompatActivity {
                 rb.setTextSize(13);
                 rb.setPadding(8, 0, 8, 0);
                 rb.setBackgroundColor(em.equals(p.myReaction) ? 0x33D9E7F7 : 0x00000000);
-                if (p.isChannel) rb.setOnClickListener(v -> toggleReactionFor(p, em));
+                if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
                 else rb.setEnabled(false);
                 reactRow.addView(rb);
             }
