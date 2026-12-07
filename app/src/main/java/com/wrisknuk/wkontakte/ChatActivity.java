@@ -1,7 +1,12 @@
 package com.wrisknuk.wkontakte;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -9,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -17,14 +23,22 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.util.Base64;
 import java.util.List;
 
 public class ChatActivity extends AppCompatActivity {
     private static final int REQ_CHAT_PHOTO = 201;
+    private static final int REQ_MIC = 301;
     private String chatId;
     private ListView lvMessages;
     private EditText etMessage;
     private TextView tvChatPhotoState;
+    private Button btnMic;
     private MsgAdapter adapter;
     private boolean firstLoadDone = false;
     private String pendingChatImage = null;
@@ -32,6 +46,14 @@ public class ChatActivity extends AppCompatActivity {
     private final Runnable poller = new Runnable() {
         @Override public void run() { refreshMessages(); handler.postDelayed(this, 4000); }
     };
+
+    // запись голоса
+    private MediaRecorder recorder;
+    private String voicePath;
+    private boolean recording = false;
+    // воспроизведение
+    private MediaPlayer player;
+    private String playingId = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,6 +67,7 @@ public class ChatActivity extends AppCompatActivity {
         lvMessages = findViewById(R.id.lvMessages);
         etMessage = findViewById(R.id.etMessage);
         tvChatPhotoState = findViewById(R.id.tvChatPhotoState);
+        btnMic = findViewById(R.id.btnMic);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnReloadChat).setOnClickListener(v -> refreshMessages());
@@ -54,11 +77,122 @@ public class ChatActivity extends AppCompatActivity {
             intent.setType("image/*");
             startActivityForResult(Intent.createChooser(intent, "Выберите фото"), REQ_CHAT_PHOTO);
         });
+        btnMic.setOnClickListener(v -> {
+            if (!recording) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    startRecording();
+                } else {
+                    ActivityCompat.requestPermissions(this,
+                            new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                }
+            } else {
+                stopRecording(true);
+            }
+        });
     }
 
     private static String shortId(String id) {
         if (id == null) return "?";
         return id.length() > 18 ? id.substring(0, 18) + "…" : id;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startRecording();
+        }
+    }
+
+    private void startRecording() {
+        try {
+            File f = new File(getCacheDir(), "voice_" + System.currentTimeMillis() + ".aac");
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(16000);
+            recorder.setAudioEncodingBitRate(32000);
+            recorder.setAudioChannels(1);
+            recorder.setMaxDuration(60000); // не дольше минуты
+            recorder.setOutputFile(f.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            voicePath = f.getAbsolutePath();
+            recording = true;
+            btnMic.setText("■");
+            tvChatPhotoState.setText("Идёт запись… тапни ещё раз, чтобы отправить");
+            tvChatPhotoState.setVisibility(View.VISIBLE);
+        } catch (Exception e) {
+            recording = false;
+            btnMic.setText("🎙");
+            Toast.makeText(this, "Микрофон недоступен: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopRecording(boolean sendIt) {
+        if (!recording || recorder == null) return;
+        try { recorder.stop(); } catch (Exception e) { voicePath = null; }
+        try { recorder.release(); } catch (Exception e) {}
+        recorder = null;
+        recording = false;
+        btnMic.setText("🎙");
+        tvChatPhotoState.setVisibility(View.GONE);
+        final String path = voicePath;
+        voicePath = null;
+        if (!sendIt || path == null) {
+            if (path != null) new File(path).delete();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                File f = new File(path);
+                FileInputStream in = new FileInputStream(f);
+                byte[] buf = new byte[(int) f.length()];
+                int read = in.read(buf);
+                in.close();
+                f.delete();
+                if (read <= 0) return;
+                String b64 = Base64.getEncoder().encodeToString(buf);
+                PikApi.sendMessage(chatId, "", null, b64);
+                refreshMessages();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void playVoice(String msgId, String b64) {
+        try {
+            stopPlayback();
+            byte[] d = Base64.getDecoder().decode(b64);
+            File f = new File(getCacheDir(), "play_" + msgId + ".aac");
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(d);
+            fo.close();
+            player = new MediaPlayer();
+            player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            player.setDataSource(f.getAbsolutePath());
+            player.prepare();
+            player.setOnCompletionListener(mp -> {
+                playingId = "";
+                if (player != null) { player.release(); player = null; }
+            });
+            player.start();
+            playingId = msgId;
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopPlayback() {
+        if (player == null) return;
+        try { player.stop(); } catch (Exception e) {}
+        try { player.release(); } catch (Exception e) {}
+        player = null;
+        playingId = "";
     }
 
     @Override
@@ -76,14 +210,14 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     @Override protected void onResume() { super.onResume(); refreshMessages(); handler.postDelayed(poller, 4000); }
-    @Override protected void onPause() { super.onPause(); handler.removeCallbacks(poller); }
+    @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
+    @Override protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
 
     private void refreshMessages() {
         new Thread(() -> {
             try {
                 List<PikApi.MsgItem> list = PikApi.loadMessages(chatId);
                 runOnUiThread(() -> {
-                    // запоминаем, где пользователь, ДО подмены адаптера
                     int first = lvMessages.getFirstVisiblePosition();
                     View firstChild = lvMessages.getChildAt(0);
                     int top = (firstChild == null) ? 0 : firstChild.getTop();
@@ -96,11 +230,9 @@ public class ChatActivity extends AppCompatActivity {
                     if (newCount == 0) return;
 
                     if (!firstLoadDone || wasAtBottom) {
-                        // первое открытие или пользователь был на последнем сообщении — прыгаем вниз к свежему
                         lvMessages.setSelection(newCount - 1);
                         firstLoadDone = true;
                     } else {
-                        // пользователь читает историю — держим его на месте
                         if (first < newCount) lvMessages.setSelectionFromTop(first, top);
                         else lvMessages.setSelection(newCount - 1);
                     }
@@ -160,6 +292,23 @@ public class ChatActivity extends AppCompatActivity {
             tvSender.setText(m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName));
             tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
             bubble.addView(tvSender);
+
+            if (m.voice != null && !m.voice.isEmpty()) {
+                Button btnVoice = new Button(ChatActivity.this);
+                final boolean isPlaying = m.id.equals(playingId);
+                btnVoice.setText(isPlaying ? "■" : "▶");
+                btnVoice.setTextSize(16);
+                btnVoice.setOnClickListener(v -> {
+                    if (m.id.equals(playingId)) {
+                        stopPlayback();
+                        btnVoice.setText("▶");
+                    } else {
+                        playVoice(m.id, m.voice);
+                        btnVoice.setText("■");
+                    }
+                });
+                bubble.addView(btnVoice);
+            }
 
             if (m.image != null && !m.image.isEmpty()) {
                 Bitmap bmp = PikApi.decodeBase64Image(m.image);
