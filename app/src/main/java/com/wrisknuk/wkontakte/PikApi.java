@@ -69,6 +69,7 @@ public class PikApi {
         public String author = "";
         public String authorName = "";
         public String authorTitle = "";
+        public String authorAvatar = "";
         public String text = "";
         public String image = "";
         public long createdAt = 0;
@@ -108,6 +109,7 @@ public class PikApi {
             .build();
 
     private static final Map<String, String> userNames = new HashMap<>();
+    private static final Map<String, String> userAvatars = new HashMap<>();
     private static final Map<String, String> channelNames = new HashMap<>();
 
     // ===================== ВХОД / РЕГИСТРАЦИЯ =====================
@@ -159,7 +161,61 @@ public class PikApi {
     public static void logout() {
         idToken = ""; myUid = ""; myName = ""; myUsername = ""; myStatus = ""; myAvatar = "";
         userNames.clear();
+        userAvatars.clear();
         channelNames.clear();
+    }
+
+    // ===================== ПРОФИЛЬ =====================
+
+    public static void updateProfile(String name, String newUsername) throws Exception {
+        String n = (name == null) ? "" : name.trim();
+        if (n.isEmpty()) throw new ApiError("Имя не может быть пустым");
+        if (n.length() > 64) throw new ApiError("Имя слишком длинное");
+        String un = (newUsername == null) ? "" : newUsername.trim().toLowerCase().replaceFirst("^@", "");
+        boolean usernameChanged = !un.equals(myUsername);
+        if (usernameChanged) {
+            if (!un.matches("^[a-z][a-z0-9_]{2,31}$"))
+                throw new ApiError("Юзернейм: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
+            if (!httpGet(DB + "/usernames/" + un + ".json?auth=" + idToken).equals("null"))
+                throw new ApiError("Юзернейм @" + un + " уже занят");
+            if (!httpGet(DB + "/channelHandles/" + un + ".json?auth=" + idToken).equals("null"))
+                throw new ApiError("Юзернейм @" + un + " уже занят каналом");
+        }
+        if (!n.equals(myName) || usernameChanged) {
+            writeJson("PATCH", "/users/" + myUid, new JSONObject().put("name", n).put("username", un));
+        }
+        if (usernameChanged) {
+            // сначала занимаем новый, потом освобождаем старый
+            writeRaw("PUT", "/usernames/" + un, "\"" + myUid + "\"");
+            if (!myUsername.isEmpty()) httpDelete("/usernames/" + myUsername);
+            myUsername = un;
+        }
+        myName = n;
+        userNames.put(myUid, myName);
+    }
+
+    public static void updateStatus(String st) throws Exception {
+        myStatus = st == null ? "" : st;
+        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("status", myStatus));
+    }
+
+    public static void updateAvatar(String b64) throws Exception {
+        myAvatar = b64 == null ? "" : b64;
+        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("avatar", myAvatar));
+        userAvatars.put(myUid, myAvatar);
+    }
+
+    public static UserInfoItem loadUserInfo(String uid) throws Exception {
+        JSONObject f = jsonGet("/users/" + uid);
+        UserInfoItem u = new UserInfoItem();
+        u.uid = uid;
+        u.name = f.optString("name", "");
+        u.username = f.optString("username", "");
+        u.status = f.optString("status", "");
+        u.avatar = f.optString("avatar", "");
+        userNames.put(uid, u.name.isEmpty() ? "@" + u.username : u.name);
+        userAvatars.put(uid, u.avatar);
+        return u;
     }
 
     // ===================== ЧАТЫ =====================
@@ -209,6 +265,18 @@ public class PikApi {
             return n;
         } catch (Exception e) {
             return "…";
+        }
+    }
+
+    private static String cachedUserAvatar(String uid) {
+        if (userAvatars.containsKey(uid)) return userAvatars.get(uid);
+        try {
+            JSONObject f = jsonGet("/users/" + uid);
+            String a = f.optString("avatar", "");
+            userAvatars.put(uid, a);
+            return a;
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -299,29 +367,6 @@ public class PikApi {
         httpDelete("/chats/" + chatId + "/messages/" + msgId);
     }
 
-    // ===================== ПРОФИЛЬ =====================
-
-    public static void updateStatus(String st) throws Exception {
-        myStatus = st == null ? "" : st;
-        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("status", myStatus));
-    }
-
-    public static void updateAvatar(String b64) throws Exception {
-        myAvatar = b64 == null ? "" : b64;
-        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("avatar", myAvatar));
-    }
-
-    public static UserInfoItem loadUserInfo(String uid) throws Exception {
-        JSONObject f = jsonGet("/users/" + uid);
-        UserInfoItem u = new UserInfoItem();
-        u.uid = uid;
-        u.name = f.optString("name", "");
-        u.username = f.optString("username", "");
-        u.status = f.optString("status", "");
-        u.avatar = f.optString("avatar", "");
-        return u;
-    }
-
     // ===================== СТЕНА =====================
 
     public static void publishWallPost(String text, String image) throws Exception {
@@ -381,6 +426,7 @@ public class PikApi {
         if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
         p.author = p.authorName;
         p.authorTitle = p.authorName;
+        p.authorAvatar = cachedUserAvatar(p.authorId);
         p.text = f.optString("text", "");
         p.image = f.optString("image", "");
         p.createdAt = f.optLong("createdAt");
@@ -559,6 +605,7 @@ public class PikApi {
         JSONObject chObj = jsonGet("/channels/" + channelId);
         String chName = chObj.optString("name", "");
         if (!chName.isEmpty()) channelNames.put(channelId, chName);
+        String chAvatar = chObj.optString("avatar", "");
         JSONObject obj = jsonGet("/channelPosts/" + channelId);
         List<String> ids = new ArrayList<>();
         Iterator<String> it = obj.keys();
@@ -576,6 +623,7 @@ public class PikApi {
             p.authorName = name;
             p.author = name;
             p.authorTitle = name;
+            p.authorAvatar = chAvatar;
             p.channelId = channelId;
             p.channelName = name;
             p.text = f.optString("text", "");
@@ -645,6 +693,16 @@ public class PikApi {
     private static void httpDelete(String path) throws Exception {
         Request req = new Request.Builder().url(DB + path + ".json?auth=" + idToken).delete().build();
         Response r = http.newCall(req).execute();
+        String s = r.body() == null ? "" : r.body().string();
+        if (!r.isSuccessful()) throw new ApiError(extractError(s));
+    }
+
+    private static void writeRaw(String method, String path, String body) throws Exception {
+        Request.Builder b = new Request.Builder().url(DB + path + ".json?auth=" + idToken);
+        if (method.equals("PUT")) b.put(RequestBody.create(JSON, body));
+        else if (method.equals("PATCH")) b.patch(RequestBody.create(JSON, body));
+        else b.post(RequestBody.create(JSON, body));
+        Response r = http.newCall(b.build()).execute();
         String s = r.body() == null ? "" : r.body().string();
         if (!r.isSuccessful()) throw new ApiError(extractError(s));
     }
