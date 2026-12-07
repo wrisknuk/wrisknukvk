@@ -71,7 +71,7 @@
             <ListView android:id="@+id/lvOtherWall" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp" android:background="#FFFFFFFF" android:divider="#FFE1E3E6" android:dividerHeight="1dp" />
         </LinearLayout>
         <ScrollView android:id="@+id/viewAbout" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:text="WkoNtakt — соц. сеть от WriskNuk Corporatiaons с дизайном ВК2016 (взяты нароботки от Mihail после закрытия PIK).\n\nВозможности: личные диалоги, своя стена с записями и фото, новости и каналы с подписками, статус и аватар в профиле.\n\nРаботает поверх API Firebase проекта massage-6bf45." android:textColor="#FF2C2D2E" android:textSize="15sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:text="WkoNtakt — социальная сеть от WriskNuk Corporations с дизайном ВК 2016, созданная на базе наработок от Mihail после продажи PIK. Пользователям доступны личные диалоги с голосовыми сообщениями и аудиофайлами, стена с записями, фото, опросами и реакциями, а также лента новостей, каналы с подписками, статус и аватар в профиле. Работает поверх API Firebase проекта massage-6bf45" android:textColor="#FF2C2D2E" android:textSize="15sp" />
         </ScrollView>
     </LinearLayout>
     <LinearLayout android:layout_width="260dp" android:layout_height="match_parent" android:layout_gravity="left" android:background="#FFFFFFFF" android:orientation="vertical">
