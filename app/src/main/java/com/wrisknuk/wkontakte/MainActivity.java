@@ -613,7 +613,10 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
-       // ===================== ПУБЛИКАЦИЯ В КАНАЛЕ =====================
+    }
+
+    // ===== ЧАСТЬ 2 ПРОДОЛЖАЕТСЯ ЗДЕСЬ — НЕ СТАВЬ ЗАКРЫВАЮЩЕЙ СКОБКИ КЛАССА =====
+    // ===================== ПУБЛИКАЦИЯ В КАНАЛЕ =====================
 
     private void pickChannelPhotos() {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
@@ -1303,4 +1306,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
