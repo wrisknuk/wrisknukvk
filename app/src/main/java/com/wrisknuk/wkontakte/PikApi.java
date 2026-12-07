@@ -37,6 +37,9 @@ public class PikApi {
     // пул для параллельной догрузки постов
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
 
+    // время жизни истории: 24 часа, как у больших соцсетей
+    public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
+
     // ==== Сессия ====
     public static String idToken = "";
     public static String myUid = "";
@@ -145,6 +148,15 @@ public class PikApi {
         public String mine = "";
     }
 
+    // история в индексе: только лёгкие поля, медиа лежит отдельно в /storyMedia
+    public static class StoryItem {
+        public String id = "";
+        public String authorId = "";
+        public String authorName = "";
+        public String type = "photo"; // photo | video
+        public long createdAt = 0;
+    }
+
     private static final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -155,6 +167,10 @@ public class PikApi {
     private static final Map<String, String> userAvatars = new HashMap<>();
     private static final Map<String, String> channelNames = new HashMap<>();
     private static final Map<String, String> channelAvatars = new HashMap<>();
+
+    // публичные обёртки над кешем: для кружков историй и прочего UI
+    public static String nameOf(String uid) { return cachedName(uid); }
+    public static String avatarOf(String uid) { return cachedUserAvatar(uid); }
 
     // ===================== ВХОД / РЕГИСТРАЦИЯ =====================
 
@@ -692,6 +708,61 @@ public class PikApi {
     public static void editMessage(String chatId, String msgId, String newText) throws Exception {
         writeJson("PATCH", "/chats/" + chatId + "/messages/" + msgId,
                 new JSONObject().put("text", newText == null ? "" : newText).put("edited", true));
+    }
+
+    // ===================== ИСТОРИИ =====================
+
+    // публикация: сначала медиа (получаем push-id), потом лёгкий индекс.
+    // Если приложение умрёт между шагами — останется мусор в storyMedia без
+    // записи в индексе, который никто не увидит; обратное сломало бы кружочки.
+    public static void publishStory(String type, String media, String thumb) throws Exception {
+        if (media == null || media.isEmpty()) throw new ApiError("Пустая история");
+        if (!"photo".equals(type) && !"video".equals(type)) type = "photo";
+        JSONObject m = new JSONObject().put("media", media);
+        if (thumb != null && !thumb.isEmpty()) m.put("thumb", thumb);
+        JSONObject resp = writeJson("POST", "/storyMedia", m);
+        String id = resp.optString("name", "");
+        if (id.isEmpty()) throw new ApiError("Не удалось сохранить историю");
+        writeJson("PUT", "/stories/" + id, new JSONObject()
+                .put("authorId", myUid)
+                .put("authorName", myName)
+                .put("type", type)
+                .put("createdAt", System.currentTimeMillis()));
+    }
+
+    // лёгкий индекс одним GET: id, автор, тип, время. Просроченные (>24ч)
+    // вычищаем тут же, молча — серверного крона у нас нет, чистит первый клиент.
+    public static List<StoryItem> loadStoryIndex() throws Exception {
+        JSONObject obj = jsonGet("/stories");
+        long now = System.currentTimeMillis();
+        List<StoryItem> out = new ArrayList<>();
+        List<String> expired = new ArrayList<>();
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            JSONObject f = obj.optJSONObject(id);
+            if (f == null) { expired.add(id); continue; }
+            long created = f.optLong("createdAt");
+            if (created > 0 && now - created > STORY_TTL_MS) { expired.add(id); continue; }
+            StoryItem s = new StoryItem();
+            s.id = id;
+            s.authorId = f.optString("authorId", "");
+            s.authorName = f.optString("authorName", "");
+            s.type = f.optString("type", "photo");
+            s.createdAt = created;
+            out.add(s);
+        }
+        for (String id : expired) {
+            try { httpDelete("/stories/" + id); } catch (Exception ignored) {}
+            try { httpDelete("/storyMedia/" + id); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    // медиа истории грузим только в момент просмотра: [полное медиа, миниатюра]
+    public static String[] loadStoryMedia(String storyId) throws Exception {
+        JSONObject f = jsonGet("/storyMedia/" + storyId);
+        return new String[]{ f.optString("media", ""), f.optString("thumb", "") };
     }
 
     // ===================== ОПРОСЫ =====================
