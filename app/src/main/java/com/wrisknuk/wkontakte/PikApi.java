@@ -83,6 +83,7 @@ public class PikApi {
         public String id = "";
         public String name = "";
         public String about = "";
+        public String handle = "";
         public String adminId = "";
         public String adminName = "";
         public long createdAt = 0;
@@ -418,6 +419,7 @@ public class PikApi {
         c.id = channelId;
         c.name = f.optString("name", "");
         c.about = f.optString("about", "");
+        c.handle = f.optString("handle", "");
         c.adminId = f.optString("adminId", "");
         c.adminName = c.adminId.isEmpty() ? "" : cachedName(c.adminId);
         c.createdAt = f.optLong("createdAt");
@@ -437,6 +439,54 @@ public class PikApi {
 
     public static void unsubscribeChannel(String channelId) throws Exception {
         writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, JSONObject.NULL));
+    }
+
+    // ===================== НИКИ КАНАЛОВ =====================
+
+    public static boolean isHandleTaken(String handle) throws Exception {
+        handle = handle.trim().toLowerCase();
+        if (httpGet(DB + "/usernames/" + handle + ".json?auth=" + idToken).length() > 4) return true;
+        return !httpGet(DB + "/channelHandles/" + handle + ".json?auth=" + idToken).equals("null");
+    }
+
+    public static void validateHandle(String handle) throws Exception {
+        if (handle == null || !handle.matches("^[a-z][a-z0-9_]{2,31}$"))
+            throw new ApiError("Ник: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
+        if (isHandleTaken(handle)) throw new ApiError("Ник @" + handle + " уже занят");
+    }
+
+    // перегрузка: старый код с двумя аргументами продолжает работать
+    public static String createChannel(String name, String about, String handle) throws Exception {
+        String h = (handle == null) ? "" : handle.trim().toLowerCase();
+        if (!h.isEmpty()) validateHandle(h);
+        String id = createChannel(name, about);
+        if (!h.isEmpty()) {
+            writeJson("PUT", "/channelHandles/" + h, new JSONObject().put("channelId", id));
+            writeJson("PATCH", "/channels/" + id, new JSONObject().put("handle", h));
+        }
+        return id;
+    }
+
+    public static void updateChannelHandle(String channelId, String handle) throws Exception {
+        String h = (handle == null) ? "" : handle.trim().toLowerCase();
+        JSONObject ch = jsonGet("/channels/" + channelId);
+        if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять ник канала");
+        String old = ch.optString("handle", "");
+        if (!h.isEmpty() && !h.equals(old)) validateHandle(h);
+        if (!old.isEmpty() && !old.equals(h)) httpDelete("/channelHandles/" + old);
+        if (!h.isEmpty()) {
+            writeJson("PUT", "/channelHandles/" + h, new JSONObject().put("channelId", channelId));
+            writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("handle", h));
+        }
+    }
+
+    public static ChannelItem findChannelByHandle(String handle) throws Exception {
+        handle = handle.trim().toLowerCase().replaceFirst("^@", "");
+        String s = httpGet(DB + "/channelHandles/" + handle + ".json?auth=" + idToken);
+        if (s.equals("null") || s.isEmpty()) throw new ApiError("Канал @" + handle + " не найден");
+        String channelId = new JSONObject(s).optString("channelId", "");
+        if (channelId.isEmpty()) throw new ApiError("Канал @" + handle + " не найден");
+        return loadChannel(channelId);
     }
 
     public static void publishChannelPost(String channelId, String channelName, String text, String image) throws Exception {
@@ -469,6 +519,7 @@ public class PikApi {
             c.id = id;
             c.name = f.optString("name", "");
             c.about = f.optString("about", "");
+            c.handle = f.optString("handle", "");
             c.adminId = f.optString("adminId", "");
             c.adminName = cachedName(c.adminId);
             c.createdAt = f.optLong("createdAt");
