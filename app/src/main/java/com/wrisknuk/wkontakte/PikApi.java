@@ -792,19 +792,54 @@ public class PikApi {
 
     // ===================== СТЕНА =====================
 
+    // старые перегрузки для совместимости
     public static void publishWallPost(String text, String image) throws Exception {
-        publishWallPost(text, image, "");
+        List<String> imgs = new ArrayList<>();
+        if (image != null && !image.isEmpty()) imgs.add(image);
+        publishWallPost(text, imgs, null, null, null, null, null, "");
     }
 
     public static void publishWallPost(String text, String image, String thumb) throws Exception {
+        List<String> imgs = new ArrayList<>();
+        if (image != null && !image.isEmpty()) imgs.add(image);
+        publishWallPost(text, imgs, null, null, null, null, null, thumb);
+    }
+
+    // полная публикация на стене: фото (до 6), голос, аудио, опрос — наравне с каналами
+    public static void publishWallPost(String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb) throws Exception {
         long now = System.currentTimeMillis();
+        JSONArray imgsArr = new JSONArray();
+        String firstImg = "";
+        if (images != null) {
+            for (String s : images) {
+                if (s == null || s.isEmpty()) continue;
+                imgsArr.put(s);
+                if (firstImg.isEmpty()) firstImg = s;
+            }
+        }
+        boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
+                && pollOptions != null && pollOptions.size() >= 2;
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid)
                 .put("authorName", myName)
                 .put("text", text == null ? "" : text)
                 .put("createdAt", now);
-        if (image != null && !image.isEmpty()) fields.put("image", image);
-        if (thumb != null && !thumb.isEmpty() && image != null && !image.isEmpty()) fields.put("thumb", thumb);
+        if (imgsArr.length() > 0) {
+            fields.put("images", imgsArr);
+            fields.put("image", firstImg); // совместимость со старыми сборками
+        }
+        if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
+        if (voice != null && !voice.isEmpty()) fields.put("voice", voice);
+        if (audio != null && !audio.isEmpty()) {
+            fields.put("audio", audio);
+            fields.put("audioName", audioName == null ? "" : audioName);
+        }
+        if (hasPoll) {
+            JSONArray po = new JSONArray();
+            for (String s : pollOptions) po.put(s);
+            fields.put("pollQuestion", pollQuestion);
+            fields.put("pollOptions", po);
+        }
         JSONObject resp = writeJson("POST", "/posts", fields);
         String id = resp.optString("name", "");
         if (!id.isEmpty()) writeJson("PATCH", "/userPosts/" + myUid, new JSONObject().put(id, true));
