@@ -56,7 +56,6 @@ public class MainActivity extends AppCompatActivity {
     private List<PikApi.ChannelItem> channels = new ArrayList<>();
     private ListView lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall;
     private EditText etSearchUser, etStatus, etWallPost;
-    private String currentWallScope = null; // чья стена открыта (для реакций чужих постов не нужно, лишний запас)
 
     // вложения публикации (общие для стены и каналов)
     private final List<String> pendingImages = new ArrayList<>();
@@ -382,13 +381,6 @@ public class MainActivity extends AppCompatActivity {
         loadChannelPosts();
     }
 
-    private String channelAvatarById(String channelId) {
-        if (channelId == null) return "";
-        if (channelId.equals(currentChannelId) && currentChannelAvatar != null) return currentChannelAvatar;
-        for (PikApi.ChannelItem c : channels) if (channelId.equals(c.id)) return c.avatar;
-        return "";
-    }
-
     private void toggleSubscribe() {
         if (currentChannelId == null) return;
         final String ch = currentChannelId;
@@ -577,8 +569,13 @@ public class MainActivity extends AppCompatActivity {
         if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
         else if ("recs".equals(currentSection)) loadRecs();
         else if ("profile".equals(currentSection)) loadWall();
-        else if ("user".equals(currentSection)) openOtherProfile(PikApi.myUid);
+        else if ("user".equals(currentSection)) {
+            // чужой профиль перезагружаем через openOtherProfile, свой — через loadWall
+            openOtherProfile(lastViewedUid != null ? lastViewedUid : PikApi.myUid);
+        }
     }
+
+    private String lastViewedUid = null;
 
     private void showCreateChannelDialog() {
         final EditText etName = new EditText(this);
@@ -1305,7 +1302,7 @@ public class MainActivity extends AppCompatActivity {
                     int cnt = 0;
                     if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
                     Button ob = new Button(MainActivity.this);
-                    boolean mineVote = p.myPollVote != null && p.myPollVote == idx;
+                    boolean mineVote = p.myPollVote == idx;
                     ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
                     ob.setTextSize(14);
                     ob.setOnClickListener(v -> votePost(p, idx));
