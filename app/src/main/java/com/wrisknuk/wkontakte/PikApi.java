@@ -293,6 +293,10 @@ public class PikApi {
                 .put("updatedAt", now));
     }
 
+    public static void deleteMessage(String chatId, String msgId) throws Exception {
+        httpDelete("/chats/" + chatId + "/messages/" + msgId);
+    }
+
     // ===================== ПРОФИЛЬ =====================
 
     public static void updateStatus(String st) throws Exception {
@@ -347,6 +351,11 @@ public class PikApi {
         }
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
+    }
+
+    public static void deleteWallPost(String postId) throws Exception {
+        httpDelete("/posts/" + postId);
+        httpDelete("/userPosts/" + myUid + "/" + postId);
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
@@ -561,6 +570,13 @@ public class PikApi {
         String s = r.body() == null ? "" : r.body().string();
         if (!r.isSuccessful()) throw new ApiError(extractError(s));
         return s;
+    }
+
+    private static void httpDelete(String path) throws Exception {
+        Request req = new Request.Builder().url(DB + path + ".json?auth=" + idToken).delete().build();
+        Response r = http.newCall(req).execute();
+        String s = r.body() == null ? "" : r.body().string();
+        if (!r.isSuccessful()) throw new ApiError(extractError(s));
     }
 
     private static JSONObject jsonGet(String path) throws Exception {
