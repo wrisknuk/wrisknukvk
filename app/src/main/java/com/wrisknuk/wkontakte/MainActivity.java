@@ -1677,4 +1677,273 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Удалить", (d, w) -> {
                     new Thread(() -> {
                         try {
-                            if (p.isChannel) PikApi.deleteChannelPost(p.channelId,
+                            if (p.isChannel) PikApi.deleteChannelPost(p.channelId, p.id);
+                            else PikApi.deleteWallPost(p.id);
+                            PikApi.deleteFile(p.video);
+                            PikApi.deleteFile(p.audio);
+                            runOnUiThread(() -> reloadCurrentList());
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    // ===================== КАРТИНКИ: КЕШ И ПРОСМОТР =====================
+
+    private Bitmap cachedFull(String postId, int idx, String b64) {
+        if (b64 == null || b64.isEmpty()) return null;
+        String key = postId + "_" + idx;
+        Bitmap b = bmpCache.get(key);
+        if (b == null) {
+            b = PikApi.decodeBase64Image(b64);
+            if (b != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(key, b); }
+        }
+        return b;
+    }
+
+    private Bitmap cachedThumb(String postId, String thumb, String fallbackFull) {
+        Bitmap t = null;
+        if (thumb != null && !thumb.isEmpty()) {
+            t = bmpCache.get(postId + "_t");
+            if (t == null) {
+                t = PikApi.decodeBase64Image(thumb);
+                if (t != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(postId + "_t", t); }
+            }
+        }
+        if (t == null) t = cachedFull(postId, 0, fallbackFull);
+        return t;
+    }
+
+    private void showFullImage(String b64) {
+        if (b64 == null || b64.isEmpty()) return;
+        Bitmap bmp = PikApi.decodeBase64Image(b64);
+        if (bmp == null) return;
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(bmp);
+        iv.setAdjustViewBounds(true);
+        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
+    }
+
+    // ===================== ПРОСМОТР ВИДЕО =====================
+
+    // чанки скачиваются в фоне через resolveMedia, файл кеша система чистит сама
+    private void playVideoDialog(final PikApi.PostItem p) {
+        if (p.video == null || p.video.isEmpty()) return;
+        Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                String data = PikApi.resolveMedia(p.video);
+                byte[] d = Base64.decode(data, Base64.DEFAULT);
+                final File f = new File(getCacheDir(), "vid_" + p.id + ".mp4");
+                FileOutputStream fo = new FileOutputStream(f);
+                fo.write(d);
+                fo.close();
+                runOnUiThread(() -> {
+                    VideoView vv = new VideoView(MainActivity.this);
+                    vv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700));
+                    vv.setVideoPath(f.getAbsolutePath());
+                    vv.setMediaController(new android.widget.MediaController(MainActivity.this));
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(p.videoName == null || p.videoName.isEmpty() ? "Видео" : p.videoName)
+                            .setView(vv)
+                            .setPositiveButton("Закрыть", (d2, w2) -> {
+                                vv.stopPlayback();
+                                f.delete();
+                            })
+                            .show();
+                    vv.start();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    // ===================== АДАПТЕР ПОСТОВ =====================
+
+    private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
+        PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            final PikApi.PostItem p = getItem(position);
+            LinearLayout outer = new LinearLayout(MainActivity.this);
+            outer.setOrientation(LinearLayout.VERTICAL);
+            outer.setPadding(12, 8, 12, 8);
+            outer.setBackgroundColor(0xFFFFFFFF);
+
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(16, 12, 16, 12);
+            card.setBackgroundColor(0xFFF5F5F5);
+            card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
+            outer.addView(card);
+
+            // автор: тап по имени/аватару — в канал (для канальных постов) или в профиль автора
+            LinearLayout authorRow = new LinearLayout(MainActivity.this);
+            authorRow.setOrientation(LinearLayout.HORIZONTAL);
+            authorRow.setGravity(Gravity.CENTER_VERTICAL);
+            Bitmap av = PikApi.decodeBase64Image(p.authorAvatar);
+            if (av != null) {
+                ImageView iv = new ImageView(MainActivity.this);
+                iv.setImageBitmap(av);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(72, 72);
+                ap.setMargins(0, 0, 12, 0);
+                iv.setLayoutParams(ap);
+                iv.setOnClickListener(v -> openAuthorOrChannel(p));
+                authorRow.addView(iv);
+            }
+            TextView tvAuthor = new TextView(MainActivity.this);
+            tvAuthor.setText(p.authorTitle == null || p.authorTitle.isEmpty() ? "Автор" : p.authorTitle);
+            tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(14);
+            tvAuthor.setOnClickListener(v -> openAuthorOrChannel(p));
+            authorRow.addView(tvAuthor);
+            card.addView(authorRow);
+
+            TextView tvTime = new TextView(MainActivity.this);
+            tvTime.setText(PikApi.formatStamp(p.createdAt));
+            tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
+            card.addView(tvTime);
+
+            // видео: миниатюра-кадр с подписью, тап открывает плеер
+            if (p.video != null && !p.video.isEmpty()) {
+                Bitmap vt = (p.videoThumb != null && !p.videoThumb.isEmpty())
+                        ? cachedFull(p.id, 99, p.videoThumb) : null;
+                if (vt != null) {
+                    LinearLayout vidRow = new LinearLayout(MainActivity.this);
+                    vidRow.setOrientation(LinearLayout.VERTICAL);
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(vt);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    iv.setOnClickListener(v -> playVideoDialog(p));
+                    vidRow.addView(iv);
+                    TextView tvVid = new TextView(MainActivity.this);
+                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
+                    tvVid.setText("▶ " + vn);
+                    tvVid.setTextColor(0xFF2A5885); tvVid.setTextSize(13);
+                    tvVid.setOnClickListener(v -> playVideoDialog(p));
+                    vidRow.addView(tvVid);
+                    card.addView(vidRow);
+                } else {
+                    Button btnVideo = new Button(MainActivity.this);
+                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
+                    btnVideo.setText("▶ " + vn);
+                    btnVideo.setTextSize(14);
+                    btnVideo.setOnClickListener(v -> playVideoDialog(p));
+                    card.addView(btnVideo);
+                }
+            }
+
+            if (p.voice != null && !p.voice.isEmpty()) {
+                Button btnVoice = new Button(MainActivity.this);
+                btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
+                btnVoice.setTextSize(16);
+                final String pid = p.id, vb64 = p.voice;
+                btnVoice.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); btnVoice.setText("▶"); }
+                    else { playMedia(pid, vb64, "voice.aac"); btnVoice.setText("■"); }
+                });
+                card.addView(btnVoice);
+            }
+            if (p.audio != null && !p.audio.isEmpty()) {
+                Button btnAudio = new Button(MainActivity.this);
+                String label = (p.audioName == null || p.audioName.isEmpty()) ? "Аудио" : p.audioName;
+                btnAudio.setText((p.id.equals(playingId) ? "■ " : "▶ ") + label);
+                btnAudio.setTextSize(14);
+                final String pid = p.id, ab64 = p.audio, nm = label;
+                btnAudio.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); btnAudio.setText("▶ " + nm); }
+                    else { playMedia(pid, ab64, nm); btnAudio.setText("■ " + nm); }
+                });
+                card.addView(btnAudio);
+            }
+
+            if (p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null) {
+                TextView tvQ = new TextView(MainActivity.this);
+                tvQ.setText("📊 " + p.pollQuestion);
+                tvQ.setTextColor(0xFF000000); tvQ.setTextSize(15);
+                card.addView(tvQ);
+                for (int i = 0; i < p.pollOptions.size(); i++) {
+                    final int idx = i;
+                    int cnt = 0;
+                    if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
+                    Button ob = new Button(MainActivity.this);
+                    boolean mineVote = p.myPollVote == idx;
+                    ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
+                    ob.setTextSize(14);
+                    ob.setOnClickListener(v -> votePost(p, idx));
+                    card.addView(ob);
+                }
+            }
+
+            // изображения: первое — миниатюра, тап открывает полное
+            if (p.images != null && !p.images.isEmpty()) {
+                Bitmap t = cachedThumb(p.id, p.thumb, p.image);
+                if (t != null) {
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(t);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    final String full = p.image;
+                    iv.setOnClickListener(v -> showFullImage(full));
+                    card.addView(iv);
+                }
+                for (int i = 1; i < p.images.size(); i++) {
+                    Bitmap bmp = cachedFull(p.id, i, p.images.get(i));
+                    if (bmp != null) {
+                        ImageView iv = new ImageView(MainActivity.this);
+                        iv.setImageBitmap(bmp);
+                        iv.setAdjustViewBounds(true);
+                        iv.setMaxHeight(600);
+                        iv.setPadding(0, 4, 0, 4);
+                        final String full = p.images.get(i);
+                        iv.setOnClickListener(v -> showFullImage(full));
+                        card.addView(iv);
+                    }
+                }
+            }
+
+            if (p.text != null && !p.text.isEmpty()) {
+                TextView tvText = new TextView(MainActivity.this);
+                tvText.setText(p.text);
+                tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
+                Linkify.addLinks(tvText, Linkify.WEB_URLS);
+                tvText.setMovementMethod(LinkMovementMethod.getInstance());
+                tvText.setLinkTextColor(0xFF2A5885);
+                card.addView(tvText);
+            }
+
+            LinearLayout reactRow = new LinearLayout(MainActivity.this);
+            reactRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String em : REACTIONS) {
+                int cnt = 0;
+                if (p.reactionCounts != null && p.reactionCounts.containsKey(em)) cnt = p.reactionCounts.get(em);
+                Button rb = new Button(MainActivity.this);
+                rb.setText(cnt > 0 ? em + " " + cnt : em);
+                rb.setTextSize(13);
+                rb.setPadding(8, 0, 8, 0);
+                rb.setBackgroundColor(em.equals(p.myReaction) ? 0x33D9E7F7 : 0x00000000);
+                if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
+                else rb.setEnabled(false);
+                reactRow.addView(rb);
+            }
+            card.addView(reactRow);
+
+            return outer;
+        }
+    }
+
+    private void openAuthorOrChannel(final PikApi.PostItem p) {
+        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+            openChannel(p.channelId, p.channelName);
+        } else if (p.authorId != null && !p.authorId.isEmpty()) {
+            openOtherProfile(p.authorId);
+        }
+    }
+}
