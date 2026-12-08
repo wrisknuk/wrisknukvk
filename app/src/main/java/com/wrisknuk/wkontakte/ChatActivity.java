@@ -53,10 +53,11 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQ_AUDIO = 401;
     private static final int REQ_VIDEO = 402;
     private static final int MAX_PHOTOS = 6;
-    private static final long MAX_AUDIO_BYTES = 6L * 1024 * 1024; // 6 МБ
-    // видео ограничено 7 МБ: base64 раздувает файл в 4/3 раза (~9,3 МБ),
-    // а Firebase Realtime Database не принимает строку больше 10 МБ
-    private static final long MAX_VIDEO_BYTES = 7L * 1024 * 1024;
+    // Firestore не принимает документ больше 1 МБ, поэтому файлы свыше ~600 КБ base64
+    // уходят чанками в коллекцию files — лимит снова человеческий: 5 МБ
+    private static final long MAX_AUDIO_BYTES = 5L * 1024 * 1024;
+    private static final long MAX_VIDEO_BYTES = 5L * 1024 * 1024;
+    private static final int CHUNK_THRESHOLD = 600000; // символов base64
 
     private String chatId;
     private ListView lvMessages;
@@ -135,8 +136,8 @@ public class ChatActivity extends AppCompatActivity {
                 .setTitle("Прикрепить")
                 .setItems(new CharSequence[]{
                         "Фото (до " + MAX_PHOTOS + ")",
-                        "Аудио (до 6 МБ)",
-                        "Видео (до 7 МБ)",
+                        "Аудио (до 5 МБ)",
+                        "Видео (до 5 МБ)",
                         "Голосовое сообщение",
                         "Опрос"
                 }, (d, which) -> {
@@ -148,7 +149,7 @@ public class ChatActivity extends AppCompatActivity {
                     } else if (which == 1) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("audio/*");
-                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_AUDIO);
+                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 5 МБ)"), REQ_AUDIO);
                     } else if (which == 2) {
                         pickVideo();
                     } else if (which == 3) {
@@ -169,7 +170,7 @@ public class ChatActivity extends AppCompatActivity {
     private void pickVideo() {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("video/*");
-        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 7 МБ)"), REQ_VIDEO);
+        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 5 МБ)"), REQ_VIDEO);
     }
 
     private void showPollDialog() {
@@ -352,34 +353,36 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     private void playMedia(String msgId, String b64, String name) {
-        try {
-            stopPlayback();
-            byte[] d = Base64.decode(b64, Base64.DEFAULT);
-            String ext = ".mp3";
-            if (name != null && name.contains(".")) {
-                ext = name.substring(name.lastIndexOf('.'));
-                if (ext.length() > 8) ext = ".mp3";
+        stopPlayback();
+        new Thread(() -> {
+            try {
+                // b64 может быть обычным base64 или меткой "chunk:id" — resolveMedia разбирает оба случая
+                final String data = PikApi.resolveMedia(b64);
+                byte[] d = Base64.decode(data, Base64.DEFAULT);
+                String ext = ".mp3";
+                if (name != null && name.contains(".")) {
+                    ext = name.substring(name.lastIndexOf('.'));
+                    if (ext.length() > 8) ext = ".mp3";
+                }
+                final File f = new File(getCacheDir(), "play_" + msgId + ext);
+                FileOutputStream fo = new FileOutputStream(f);
+                fo.write(d);
+                fo.close();
+                final MediaPlayer mp = new MediaPlayer();
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                runOnUiThread(() -> { player = mp; playingId = msgId; });
+                mp.setDataSource(f.getAbsolutePath());
+                mp.setOnPreparedListener(p -> p.start());
+                mp.setOnCompletionListener(p -> {
+                    playingId = "";
+                    p.release();
+                    if (player == p) player = null;
+                });
+                mp.prepareAsync();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
-            final File f = new File(getCacheDir(), "play_" + msgId + ext);
-            FileOutputStream fo = new FileOutputStream(f);
-            fo.write(d);
-            fo.close();
-            final MediaPlayer mp = new MediaPlayer();
-            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            player = mp;
-            playingId = msgId;
-            // prepareAsync вместо prepare — UI не замирает на больших файлах
-            mp.setDataSource(f.getAbsolutePath());
-            mp.setOnPreparedListener(p -> p.start());
-            mp.setOnCompletionListener(p -> {
-                playingId = "";
-                p.release();
-                if (player == p) player = null;
-            });
-            mp.prepareAsync();
-        } catch (Exception e) {
-            Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        }).start();
     }
 
     private void stopPlayback() {
@@ -433,7 +436,7 @@ public class ChatActivity extends AppCompatActivity {
         }
     }
 
-    private void handleAudioPick(Uri uri) {
+    private void handleAudioPick(final Uri uri) {
         new Thread(() -> {
             try {
                 InputStream in = getContentResolver().openInputStream(uri);
@@ -450,10 +453,19 @@ public class ChatActivity extends AppCompatActivity {
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 5 МБ — выберите файл поменьше или обрежьте", Toast.LENGTH_LONG).show());
                     return;
                 }
-                pendingAudio = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                runOnUiThread(() -> {
+                    tvChatPhotoState.setText("Загружаем аудио…");
+                    tvChatPhotoState.setVisibility(View.VISIBLE);
+                });
+                if (b64.length() > CHUNK_THRESHOLD) {
+                    pendingAudio = "chunk:" + PikApi.uploadFile(b64);
+                } else {
+                    pendingAudio = b64;
+                }
                 pendingAudioName = displayName(uri);
                 runOnUiThread(() -> updateAttachmentHint());
             } catch (Exception e) {
@@ -462,7 +474,7 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
-    // видео: читаем по частям с проверкой лимита, base64 — через нативный код,
+    // видео: читаем по частям с проверкой лимита, крупные файлы уходят чанками,
     // миниатюру берём первым кадром и пережимаем до 360px
     private void handleVideoPick(final Uri uri) {
         new Thread(() -> {
@@ -481,7 +493,7 @@ public class ChatActivity extends AppCompatActivity {
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — выберите покороче или обрежьте", Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 5 МБ — выберите короткий ролик или обрежьте", Toast.LENGTH_LONG).show());
                     return;
                 }
                 String thumb = "";
@@ -502,7 +514,16 @@ public class ChatActivity extends AppCompatActivity {
                     }
                 } catch (Exception ignored) {}
                 final String th = thumb;
-                pendingVideo = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                runOnUiThread(() -> {
+                    tvChatPhotoState.setText("Загружаем видео…");
+                    tvChatPhotoState.setVisibility(View.VISIBLE);
+                });
+                if (b64.length() > CHUNK_THRESHOLD) {
+                    pendingVideo = "chunk:" + PikApi.uploadFile(b64);
+                } else {
+                    pendingVideo = b64;
+                }
                 pendingVideoName = displayName(uri);
                 pendingVideoThumb = th;
                 runOnUiThread(() -> updateAttachmentHint());
@@ -639,6 +660,8 @@ public class ChatActivity extends AppCompatActivity {
                     new Thread(() -> {
                         try {
                             PikApi.deleteMessage(chatId, m.id);
+                            PikApi.deleteFile(m.audio);
+                            PikApi.deleteFile(m.video);
                             synchronized (messages) {
                                 Iterator<PikApi.MsgItem> it = messages.iterator();
                                 while (it.hasNext()) if (it.next().id.equals(m.id)) it.remove();
@@ -770,14 +793,15 @@ public class ChatActivity extends AppCompatActivity {
 
     // ===================== ПРОСМОТР ВИДЕО =====================
 
-    // видео декодируется во временный файл кеша и играет через VideoView;
-    // в память целиком оно не грузится, файл кеша система чистит сама
+    // видео (в том числе чанками) декодируется во временный файл кеша и играет через VideoView;
+    // чанки скачиваются в фоне через resolveMedia, файл кеша система чистит сама
     private void playVideoDialog(final PikApi.MsgItem m) {
         if (m.video == null || m.video.isEmpty()) return;
         Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
-                byte[] d = Base64.decode(m.video, Base64.DEFAULT);
+                String data = PikApi.resolveMedia(m.video);
+                byte[] d = Base64.decode(data, Base64.DEFAULT);
                 final File f = new File(getCacheDir(), "vid_" + m.id + ".mp4");
                 FileOutputStream fo = new FileOutputStream(f);
                 fo.write(d);
@@ -979,7 +1003,6 @@ public class ChatActivity extends AppCompatActivity {
                 TextView tvText = new TextView(ChatActivity.this);
                 tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
                 tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
-                // ссылки подсвечиваются и открываются браузером по умолчанию
                 Linkify.addLinks(tvText, Linkify.WEB_URLS);
                 tvText.setMovementMethod(LinkMovementMethod.getInstance());
                 tvText.setLinkTextColor(0xFF2A5885);
