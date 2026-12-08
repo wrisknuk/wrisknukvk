@@ -1220,7 +1220,7 @@ public class PikApi {
     }
 
     // значения Firestore → plain
-    private static Object fromFs(Object fv) {
+    private static Object fromFs(Object fv) throws Exception {
         if (!(fv instanceof JSONObject)) return null;
         JSONObject o = (JSONObject) fv;
         if (o.has("stringValue")) return o.optString("stringValue");
