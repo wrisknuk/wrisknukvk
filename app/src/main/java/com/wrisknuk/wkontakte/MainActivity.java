@@ -661,6 +661,18 @@ public class MainActivity extends AppCompatActivity {
         return t.getMessage() == null ? "Ошибка" : t.getMessage();
     }
 
+    // Полный текст ошибки в диалоге: тост исчезает и обрезается, диалог стоит на месте.
+    private void showErrorBox(String where, Throwable e) {
+        Throwable t = e;
+        while (t.getCause() != null) t = t.getCause();
+        String msg = (t.getMessage() == null || t.getMessage().isEmpty()) ? "(текста нет)" : t.getMessage();
+        new AlertDialog.Builder(this)
+                .setTitle("Ошибка: " + where)
+                .setMessage(msg)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
     private void updateHeaderInfo() {
         tvDrawerName.setText(PikApi.myName);
         tvDrawerUser.setText("@" + PikApi.myUsername);
@@ -777,7 +789,7 @@ public class MainActivity extends AppCompatActivity {
                     loadChannelPosts();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                runOnUiThread(() -> showErrorBox("открытие канала", e));
             }
         }).start();
         loadChannelPosts();
@@ -914,7 +926,7 @@ public class MainActivity extends AppCompatActivity {
                         lvChannels.setAdapter(channelPostsAdapter);
                     }
                 });
-            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка канала: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+            } catch (Exception e) { runOnUiThread(() -> showErrorBox("посты канала", e)); }
         }).start();
     }
 
@@ -1710,7 +1722,7 @@ public class MainActivity extends AppCompatActivity {
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle(p.videoName == null || p.videoName.isEmpty() ? "Видео" : p.videoName)
                             .setView(vv)
-                            .setPositiveButton("Закрыть", (d2, w2) -> {
+                            .setPositiveButton("Закрыт", (d2, w2) -> {
                                 vv.stopPlayback();
                                 f.delete();
                             })
