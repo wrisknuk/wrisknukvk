@@ -61,6 +61,7 @@ public class PikApi {
         public List<String> images = new ArrayList<>();
         public String voice = ""; public String audio = ""; public String audioName = "";
         public String video = ""; public String videoName = ""; public String videoThumb = "";
+        public String sticker = "";
         public String pollQuestion = ""; public List<String> pollOptions = new ArrayList<>();
         public Map<Integer, Integer> pollCounts = new HashMap<>(); public int myPollVote = -1;
         public String replyToId = ""; public String replyToText = ""; public String replyToName = "";
@@ -95,6 +96,10 @@ public class PikApi {
     public static class StoryItem {
         public String id = ""; public String authorId = ""; public String authorName = "";
         public String type = "photo"; public long createdAt = 0;
+    }
+    public static class StickerPackItem {
+        public String id = ""; public String name = "";
+        public List<String> stickers = new ArrayList<>();
     }
 
     private static final OkHttpClient http = new OkHttpClient.Builder()
@@ -385,6 +390,7 @@ public class PikApi {
         m.video = f.optString("video", "");
         m.videoName = f.optString("videoName", "");
         m.videoThumb = f.optString("videoThumb", "");
+        m.sticker = f.optString("sticker", "");
         m.pollQuestion = f.optString("pollQuestion", "");
         m.pollOptions = parsePollOptions(f);
         m.replyToId = f.optString("replyToId", "");
@@ -462,14 +468,20 @@ public class PikApi {
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb) throws Exception {
-        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, null, null, null);
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, null, null, null, "");
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb) throws Exception {
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, video, videoName, videoThumb, "");
+    }
+
+    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео/стикер
+    public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb, String sticker) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
         boolean hasAudio = audio != null && !audio.isEmpty();
         boolean hasVideo = video != null && !video.isEmpty();
+        boolean hasSticker = sticker != null && !sticker.isEmpty();
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
         boolean hasReply = replyToId != null && !replyToId.isEmpty();
@@ -493,6 +505,7 @@ public class PikApi {
             fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
+        if (hasSticker) fields.put("sticker", sticker);
         if (hasPoll) {
             JSONArray po = new JSONArray();
             for (String s : pollOptions) po.put(s);
@@ -506,6 +519,7 @@ public class PikApi {
         }
 
         String previewTmp = text;
+        if (previewTmp.isEmpty() && hasSticker) previewTmp = "Стикер";
         if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
         if (previewTmp.isEmpty() && hasVoice) previewTmp = "Голосовое сообщение";
         if (previewTmp.isEmpty() && hasVideo) previewTmp = "Видео";
@@ -770,6 +784,101 @@ public class PikApi {
             fsSet(docPath, new JSONObject()
                     .put("scopeId", scopeId).put("postId", postId).put("emoji", emojiMap));
         }
+    }
+
+    // ===================== СТИКЕРЫ =====================
+    // Паки юзера: users/{uid}/stickerPacks/{packId}: {name, stickers: [base64 | "chunk:id"], createdAt}
+    // Лимиты защищают документ от 1 МБ: 24 стикера на пак, 10 паков на юзера.
+    // Большие стикеры (свыше порога чанков) автоматически уходят в files/ через uploadFile.
+
+    public static final int MAX_STICKERS_PER_PACK = 24;
+    public static final int MAX_STICKER_PACKS = 10;
+    public static final int STICKER_MAX_DIM = 180;
+
+    public static List<StickerPackItem> loadStickerPacks() throws Exception {
+        List<Object[]> docs = fsList("users/" + myUid + "/stickerPacks");
+        List<StickerPackItem> out = new ArrayList<>();
+        for (Object[] d : docs) {
+            JSONObject f = (JSONObject) d[1];
+            StickerPackItem p = new StickerPackItem();
+            p.id = (String) d[0];
+            p.name = f.optString("name", "");
+            if (p.name.isEmpty()) p.name = "Пак";
+            JSONArray arr = f.optJSONArray("stickers");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "");
+                    if (!s.isEmpty()) p.stickers.add(s);
+                }
+            }
+            out.add(p);
+        }
+        return out;
+    }
+
+    private static List<String> loadPackStickers(String packId) throws Exception {
+        JSONObject f = fsGet("users/" + myUid + "/stickerPacks/" + packId);
+        List<String> list = new ArrayList<>();
+        JSONArray arr = f.optJSONArray("stickers");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i, "");
+                if (!s.isEmpty()) list.add(s);
+            }
+        }
+        return list;
+    }
+
+    private static void saveStickerPackData(String packId, String name, List<String> stickers) throws Exception {
+        JSONArray arr = new JSONArray();
+        for (String s : stickers) if (s != null && !s.isEmpty()) arr.put(s);
+        fsSet("users/" + myUid + "/stickerPacks/" + packId, new JSONObject()
+                .put("name", name == null || name.isEmpty() ? "Пак" : name)
+                .put("stickers", arr)
+                .put("updatedAt", System.currentTimeMillis()));
+    }
+
+    public static String createStickerPack(String name) throws Exception {
+        List<StickerPackItem> existing = loadStickerPacks();
+        if (existing.size() >= MAX_STICKER_PACKS)
+            throw new ApiError("Максимум " + MAX_STICKER_PACKS + " паков на пользователя");
+        String id = "sp" + System.currentTimeMillis() + "_r" + (int) (Math.random() * 100000);
+        saveStickerPackData(id, name, new ArrayList<String>());
+        return id;
+    }
+
+    public static void renameStickerPack(String packId, String name) throws Exception {
+        List<String> stickers = loadPackStickers(packId);
+        saveStickerPackData(packId, name, stickers);
+    }
+
+    public static void addStickerToPack(String packId, String packName, String b64) throws Exception {
+        if (b64 == null || b64.isEmpty()) throw new ApiError("Пустая картинка стикера");
+        List<String> list = loadPackStickers(packId);
+        if (list.size() >= MAX_STICKERS_PER_PACK)
+            throw new ApiError("В паке максимум " + MAX_STICKERS_PER_PACK + " стикеров");
+        if (b64.length() > CHUNK_THRESHOLD) {
+            list.add("chunk:" + uploadFile(b64));
+        } else {
+            list.add(b64);
+        }
+        saveStickerPackData(packId, packName, list);
+    }
+
+    public static void removeStickerFromPack(String packId, String packName, int index) throws Exception {
+        List<String> list = loadPackStickers(packId);
+        if (index < 0 || index >= list.size()) throw new ApiError("Стикер не найден");
+        String removed = list.remove(index);
+        deleteFile(removed);
+        saveStickerPackData(packId, packName, list);
+    }
+
+    public static void deleteStickerPack(String packId) throws Exception {
+        try {
+            List<String> list = loadPackStickers(packId);
+            for (String s : list) deleteFile(s);
+        } catch (Exception ignored) {}
+        fsDelete("users/" + myUid + "/stickerPacks/" + packId);
     }
 
     // ===================== СТЕНА =====================
@@ -1302,6 +1411,34 @@ public class PikApi {
             }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             bmp.compress(Bitmap.CompressFormat.JPEG, quality, bos);
+            return Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // стикер: маленький квадрат до 180px, PNG сохраняет прозрачность (у JPEG её нет)
+    public static String compressSticker(Context ctx, Uri uri) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream in = ctx.getContentResolver().openInputStream(uri);
+            BitmapFactory.decodeStream(in, null, o);
+            if (in != null) in.close();
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= STICKER_MAX_DIM || o.outHeight / (sample * 2) >= STICKER_MAX_DIM) sample *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            InputStream in2 = ctx.getContentResolver().openInputStream(uri);
+            Bitmap bmp = BitmapFactory.decodeStream(in2, null, o2);
+            if (in2 != null) in2.close();
+            if (bmp == null) return "";
+            if (bmp.getWidth() > STICKER_MAX_DIM || bmp.getHeight() > STICKER_MAX_DIM) {
+                float scale = Math.min((float) STICKER_MAX_DIM / bmp.getWidth(), (float) STICKER_MAX_DIM / bmp.getHeight());
+                bmp = Bitmap.createScaledBitmap(bmp, Math.round(bmp.getWidth() * scale), Math.round(bmp.getHeight() * scale), true);
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, bos);
             return Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
         } catch (Exception e) {
             return "";
