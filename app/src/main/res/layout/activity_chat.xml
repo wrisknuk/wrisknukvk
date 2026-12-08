@@ -21,6 +21,14 @@
             android:background="@android:color/transparent"
             android:textColor="#FFFFFF" />
 
+        <ImageView
+            android:id="@+id/ivChatAvatar"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:scaleType="centerCrop"
+            android:background="#3A5A80" />
+
         <TextView
             android:id="@+id/tvChatTitle"
             android:layout_width="0dp"
