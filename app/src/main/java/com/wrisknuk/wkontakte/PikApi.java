@@ -520,6 +520,7 @@ public class PikApi {
                 .put("otherAvatar", cachedUserAvatar(other))
                 .put("lastText", preview).put("updatedAt", now);
 
+        final String channelId = chatId;
         final JSONObject[] resp = new JSONObject[1];
         final Exception[] err = new Exception[4];
         Thread t1 = new Thread(() -> { try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
@@ -1121,6 +1122,27 @@ public class PikApi {
         String chAvatar = chObj.optString("avatar", "");
         channelAvatars.put(channelId, chAvatar);
         List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30);
+        if (docs.isEmpty()) {
+            // Миграция из RTDB могла положить посты полем-картой внутри документа, а не подколлекцией.
+            // Пробуем достать их оттуда и сортируем по createdAt вручную.
+            try {
+                JSONObject parent = fsGet("channelPosts/" + channelId);
+                JSONObject postsMap = parent.optJSONObject("posts");
+                if (postsMap != null) {
+                    List<Object[]> tmp = new ArrayList<>();
+                    java.util.Iterator<String> it = postsMap.keys();
+                    while (it.hasNext()) {
+                        String id = it.next();
+                        JSONObject f = postsMap.optJSONObject(id);
+                        if (f != null) tmp.add(new Object[]{ id, f });
+                    }
+                    Collections.sort(tmp, (a, b) -> Long.compare(
+                            ((JSONObject) b[1]).optLong("createdAt", 0),
+                            ((JSONObject) a[1]).optLong("createdAt", 0)));
+                    docs = tmp;
+                }
+            } catch (Exception ignored) {}
+        }
         List<PostItem> out = new ArrayList<>();
         for (Object[] d : docs) {
             JSONObject f = (JSONObject) d[1];
