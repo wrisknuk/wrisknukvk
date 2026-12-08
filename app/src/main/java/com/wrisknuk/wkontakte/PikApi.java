@@ -34,6 +34,10 @@ public class PikApi {
     private static final String EMAIL_DOMAIN = "@wkontakt.app";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
+    // Firestore не принимает документ больше 1 МБ, поэтому вложения свыше ~600 КБ base64
+    // уходят чанками в коллекцию files
+    public static final int CHUNK_THRESHOLD = 600000;
+
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
 
@@ -100,6 +104,7 @@ public class PikApi {
     public static class StickerPackItem {
         public String id = ""; public String name = "";
         public List<String> stickers = new ArrayList<>();
+        public boolean isPublic = false; public String ownerUid = ""; public String ownerName = "";
     }
 
     private static final OkHttpClient http = new OkHttpClient.Builder()
@@ -787,9 +792,10 @@ public class PikApi {
     }
 
     // ===================== СТИКЕРЫ =====================
-    // Паки юзера: users/{uid}/stickerPacks/{packId}: {name, stickers: [base64 | "chunk:id"], createdAt}
+    // Паки юзера: users/{uid}/stickerPacks/{packId}: {name, stickers, public, ownerId, ownerName, updatedAt}
     // Лимиты защищают документ от 1 МБ: 24 стикера на пак, 10 паков на юзера.
-    // Большие стикеры (свыше порога чанков) автоматически уходят в files/ через uploadFile.
+    // Общие паки: флаг public=true — видны всем через выборку по подколлекциям (fsQueryGroup).
+    // «Установить копию» перекачивает стикеры в свой пак: свои копии данных, чужое удаление не ломает твои стикеры.
 
     public static final int MAX_STICKERS_PER_PACK = 24;
     public static final int MAX_STICKER_PACKS = 10;
@@ -798,22 +804,26 @@ public class PikApi {
     public static List<StickerPackItem> loadStickerPacks() throws Exception {
         List<Object[]> docs = fsList("users/" + myUid + "/stickerPacks");
         List<StickerPackItem> out = new ArrayList<>();
-        for (Object[] d : docs) {
-            JSONObject f = (JSONObject) d[1];
-            StickerPackItem p = new StickerPackItem();
-            p.id = (String) d[0];
-            p.name = f.optString("name", "");
-            if (p.name.isEmpty()) p.name = "Пак";
-            JSONArray arr = f.optJSONArray("stickers");
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    String s = arr.optString(i, "");
-                    if (!s.isEmpty()) p.stickers.add(s);
-                }
-            }
-            out.add(p);
-        }
+        for (Object[] d : docs) out.add(parseStickerPack((String) d[0], myUid, (JSONObject) d[1]));
         return out;
+    }
+
+    private static StickerPackItem parseStickerPack(String id, String ownerUid, JSONObject f) {
+        StickerPackItem p = new StickerPackItem();
+        p.id = id;
+        p.ownerUid = ownerUid;
+        p.name = f.optString("name", "");
+        if (p.name.isEmpty()) p.name = "Пак";
+        p.isPublic = f.optBoolean("public", false);
+        p.ownerName = f.optString("ownerName", "");
+        JSONArray arr = f.optJSONArray("stickers");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i, "");
+                if (!s.isEmpty()) p.stickers.add(s);
+            }
+        }
+        return p;
     }
 
     private static List<String> loadPackStickers(String packId) throws Exception {
@@ -843,13 +853,62 @@ public class PikApi {
         if (existing.size() >= MAX_STICKER_PACKS)
             throw new ApiError("Максимум " + MAX_STICKER_PACKS + " паков на пользователя");
         String id = "sp" + System.currentTimeMillis() + "_r" + (int) (Math.random() * 100000);
-        saveStickerPackData(id, name, new ArrayList<String>());
+        JSONArray arr = new JSONArray();
+        fsSet("users/" + myUid + "/stickerPacks/" + id, new JSONObject()
+                .put("name", name == null || name.isEmpty() ? "Пак" : name)
+                .put("stickers", arr)
+                .put("public", false)
+                .put("ownerId", myUid)
+                .put("ownerName", myName)
+                .put("updatedAt", System.currentTimeMillis()));
         return id;
     }
 
     public static void renameStickerPack(String packId, String name) throws Exception {
         List<String> stickers = loadPackStickers(packId);
         saveStickerPackData(packId, name, stickers);
+    }
+
+    // только поле public: маска updateMask не трогает name/stickers/ownerId
+    public static void setStickerPackPublic(String packId, boolean makePublic) throws Exception {
+        fsSet("users/" + myUid + "/stickerPacks/" + packId, new JSONObject().put("public", makePublic));
+    }
+
+    // все общие паки всех юзеров: collection group query по подколлекции stickerPacks
+    public static List<StickerPackItem> loadPublicStickerPacks() throws Exception {
+        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "public"))
+                .put("op", "EQUAL").put("value", toFs(true)));
+        List<Object[]> docs = fsQueryGroup("stickerPacks", where, 100);
+        List<StickerPackItem> out = new ArrayList<>();
+        for (Object[] d : docs) {
+            String name = (String) d[0];
+            // name = .../documents/users/{uid}/stickerPacks/{packId}
+            String ownerUid = "";
+            try {
+                String pathAfter = name.contains("/documents/")
+                        ? name.substring(name.indexOf("/documents/") + "/documents/".length()) : name;
+                String[] seg = pathAfter.split("/");
+                if (seg.length >= 2) ownerUid = seg[1];
+            } catch (Exception ignored) {}
+            String packId = name.substring(name.lastIndexOf('/') + 1);
+            StickerPackItem p = parseStickerPack(packId, ownerUid, (JSONObject) d[1]);
+            out.add(p);
+        }
+        Collections.sort(out, (a, b) -> a.ownerName.compareTo(b.ownerName));
+        return out;
+    }
+
+    // установка копии общего пака себе: каждая картинка перекачивается в собственные данные
+    public static String installPublicPack(StickerPackItem src, String newName) throws Exception {
+        String id = createStickerPack(newName);
+        List<String> copied = new ArrayList<>();
+        for (String s : src.stickers) {
+            if (copied.size() >= MAX_STICKERS_PER_PACK) break;
+            try { copied.add(resolveMedia(s)); } catch (Exception ignored) {}
+        }
+        saveStickerPackData(id, newName, copied);
+        return id;
     }
 
     public static void addStickerToPack(String packId, String packName, String b64) throws Exception {
@@ -1598,8 +1657,18 @@ public class PikApi {
     }
 
     private static List<Object[]> fsQuery(String parentPath, String collectionId, JSONObject where, String orderByField, String direction, int limit) throws Exception {
-        JSONObject q = new JSONObject()
-                .put("from", new JSONArray().put(new JSONObject().put("collectionId", collectionId)));
+        return fsQueryInternal(parentPath, collectionId, false, where, orderByField, direction, limit);
+    }
+
+    // collection group query: все подколлекции с этим именем у всех документов (для общих паков)
+    private static List<Object[]> fsQueryGroup(String collectionId, JSONObject where, int limit) throws Exception {
+        return fsQueryInternal("", collectionId, true, where, null, null, limit);
+    }
+
+    private static List<Object[]> fsQueryInternal(String parentPath, String collectionId, boolean allDescendants, JSONObject where, String orderByField, String direction, int limit) throws Exception {
+        JSONObject from = new JSONObject().put("collectionId", collectionId);
+        if (allDescendants) from.put("allDescendants", true);
+        JSONObject q = new JSONObject().put("from", new JSONArray().put(from));
         if (where != null && where.length() > 0) q.put("where", where);
         if (orderByField != null) {
             q.put("orderBy", new JSONArray().put(new JSONObject()
