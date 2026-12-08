@@ -96,6 +96,9 @@ public class ChatActivity extends AppCompatActivity {
     // стикеры, чей resolveMedia уже запущен (чтобы не качать повторно)
     private final Set<String> pendingStickerResolves = new HashSet<>();
 
+    // профиль собеседника из шапки
+    private String otherUid = "";
+
     // запись голоса
     private MediaRecorder recorder;
     private String voicePath;
@@ -140,6 +143,27 @@ public class ChatActivity extends AppCompatActivity {
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
         findViewById(R.id.btnReplyCancel).setOnClickListener(v -> cancelBar());
 
+        // тап по имени или аватару в шапке — профиль собеседника
+        final ImageView ivChatAvatar = findViewById(R.id.ivChatAvatar);
+        otherUid = otherUidFrom(chatId);
+        View.OnClickListener openProfile = v -> openOtherProfile();
+        findViewById(R.id.tvChatTitle).setOnClickListener(openProfile);
+        ivChatAvatar.setOnClickListener(openProfile);
+        if (!otherUid.isEmpty()) {
+            final String uid = otherUid;
+            new Thread(() -> {
+                try {
+                    final PikApi.UserInfoItem u = PikApi.loadUserInfo(uid);
+                    runOnUiThread(() -> {
+                        if (u.name != null && !u.name.isEmpty())
+                            ((TextView) findViewById(R.id.tvChatTitle)).setText(u.name);
+                        Bitmap bmp = PikApi.decodeBase64Image(u.avatar);
+                        if (bmp != null) ivChatAvatar.setImageBitmap(bmp);
+                    });
+                } catch (Exception ignored) {}
+            }).start();
+        }
+
         btnAttach.setOnClickListener(v -> {
             if (recording) {
                 // повторный тап по скрепке во время записи — отправить голосовое
@@ -176,6 +200,24 @@ public class ChatActivity extends AppCompatActivity {
             confirmRemoveSticker(position);
             return true;
         });
+    }
+
+    // из chatId "dm_a_b" достаём uid собеседника
+    private static String otherUidFrom(String chatId) {
+        if (chatId == null || !chatId.startsWith("dm_")) return "";
+        String rest = chatId.substring(3);
+        int i = rest.indexOf('_');
+        if (i <= 0) return "";
+        String a = rest.substring(0, i), b = rest.substring(i + 1);
+        return a.equals(PikApi.myUid) ? b : a;
+    }
+
+    private void openOtherProfile() {
+        if (otherUid == null || otherUid.isEmpty()) return;
+        Intent i = new Intent(this, MainActivity.class);
+        i.putExtra("openUserId", otherUid);
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(i);
     }
 
     private PikApi.StickerPackItem displayedPack() {
