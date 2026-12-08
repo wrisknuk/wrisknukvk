@@ -520,7 +520,6 @@ public class PikApi {
                 .put("otherAvatar", cachedUserAvatar(other))
                 .put("lastText", preview).put("updatedAt", now);
 
-        final String channelId = chatId;
         final JSONObject[] resp = new JSONObject[1];
         final Exception[] err = new Exception[4];
         Thread t1 = new Thread(() -> { try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
@@ -1125,7 +1124,6 @@ public class PikApi {
         List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30);
         if (docs.isEmpty()) {
             // Миграция из RTDB могла положить посты полем-картой внутри документа, а не подколлекцией.
-            // Пробуем достать их оттуда и сортируем по createdAt вручную.
             try {
                 JSONObject parent = fsGet("channelPosts/" + channelId);
                 JSONObject postsMap = parent.optJSONObject("posts");
@@ -1179,6 +1177,73 @@ public class PikApi {
     public static void deleteChannelPost(String channelId, String postId) throws Exception {
         fsDelete("channelPosts/" + channelId + "/posts/" + postId);
         try { fsDelete("posts/" + postId); } catch (Exception ignored) {}
+    }
+
+    // ===================== БОЛЬШИЕ ФАЙЛЫ ЧАНКАМИ =====================
+    // Firestore не принимает документ больше 1 МБ, поэтому файл режется на куски
+    // по 500 КБ в коллекцию files/{id}/chunks/{n}. В поле сообщения остаётся метка "chunk:id".
+
+    public static String uploadFile(String b64) throws Exception {
+        if (b64 == null || b64.isEmpty()) throw new ApiError("Пустой файл");
+        String fileId = "f" + System.currentTimeMillis() + "_r" + (int) (Math.random() * 100000);
+        int CHUNK = 500000;
+        int total = (b64.length() + CHUNK - 1) / CHUNK;
+        for (int i = 0; i < total; i++) {
+            int from = i * CHUNK;
+            int to = Math.min(from + CHUNK, b64.length());
+            fsSet("files/" + fileId + "/chunks/" + i, new JSONObject().put("data", b64.substring(from, to)));
+        }
+        fsSet("files/" + fileId, new JSONObject()
+                .put("chunks", (long) total)
+                .put("size", (long) b64.length())
+                .put("createdAt", System.currentTimeMillis()));
+        return fileId;
+    }
+
+    public static String loadFileData(String fileId) throws Exception {
+        JSONObject meta = fsGet("files/" + fileId);
+        int total = (int) meta.optLong("chunks", -1);
+        if (total < 0) throw new ApiError("Файл не найден");
+        final String[] parts = new String[total];
+        List<java.util.concurrent.Future<?>> fs = new ArrayList<>();
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            fs.add(pool.submit(() -> {
+                try {
+                    JSONObject c = fsGet("files/" + fileId + "/chunks/" + idx);
+                    parts[idx] = c.optString("data", "");
+                } catch (Exception ignored) {}
+            }));
+        }
+        for (java.util.concurrent.Future<?> f : fs) { try { f.get(); } catch (Exception ignored) {} }
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p == null) throw new ApiError("Часть файла не загрузилась — попробуйте ещё раз");
+            sb.append(p);
+        }
+        return sb.toString();
+    }
+
+    // Универсально: принимает либо обычный base64, либо метку "chunk:id", возвращает base64
+    public static String resolveMedia(String s) throws Exception {
+        if (s == null) return "";
+        if (s.startsWith("chunk:")) return loadFileData(s.substring(6));
+        return s;
+    }
+
+    public static void deleteFile(String ref) {
+        if (ref == null || !ref.startsWith("chunk:")) return;
+        final String id = ref.substring(6);
+        new Thread(() -> {
+            try {
+                JSONObject meta = fsGet("files/" + id);
+                int total = (int) meta.optLong("chunks", -1);
+                for (int i = 0; i < total; i++) {
+                    try { fsDelete("files/" + id + "/chunks/" + i); } catch (Exception ignored) {}
+                }
+                fsDelete("files/" + id);
+            } catch (Exception ignored) {}
+        }).start();
     }
 
     // ===================== ВРЕМЯ И ДАТА =====================
