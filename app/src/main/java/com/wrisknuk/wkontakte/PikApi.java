@@ -1194,7 +1194,7 @@ public class PikApi {
     // ===================== FIRESTORE СЕТЬ И КОНВЕРТЕРЫ =====================
 
     // plain → значения Firestore
-    private static Object toFs(Object v) {
+    private static Object toFs(Object v) throws Exception {
         if (v == null || v == JSONObject.NULL) return new JSONObject().put("nullValue", JSONObject.NULL);
         if (v instanceof String) return new JSONObject().put("stringValue", v);
         if (v instanceof Boolean) return new JSONObject().put("booleanValue", v);
@@ -1243,7 +1243,7 @@ public class PikApi {
         return null;
     }
 
-    private static JSONObject fieldsToPlain(JSONObject fields) {
+    private static JSONObject fieldsToPlain(JSONObject fields) throws Exception {
         JSONObject out = new JSONObject();
         java.util.Iterator<String> it = fields.keys();
         while (it.hasNext()) {
@@ -1253,7 +1253,7 @@ public class PikApi {
         return out;
     }
 
-    private static JSONObject plainToFields(JSONObject plain) {
+    private static JSONObject plainToFields(JSONObject plain) throws Exception {
         JSONObject out = new JSONObject();
         java.util.Iterator<String> it = plain.keys();
         while (it.hasNext()) {
