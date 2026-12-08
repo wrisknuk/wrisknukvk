@@ -870,7 +870,8 @@ public class PikApi {
         try {
             JSONObject idx = fsGet("userPosts/" + myUid);
             if (idx.has(postId)) {
-                idx.remove(postId);
+                // с updateMask поле из документа удаляется записью null, а не отсутствием в теле
+                idx.put(postId, JSONObject.NULL);
                 fsSet("userPosts/" + myUid, idx);
             }
         } catch (Exception ignored) {}
@@ -1336,9 +1337,18 @@ public class PikApi {
         return fields == null ? new JSONObject() : fieldsToPlain(fields);
     }
 
+    // PATCH с updateMask: меняем только перечисленные поля, остальное в документе сохраняется.
+    // Без маски Firestore заменяет документ целиком — так терялись adminId каналов и подписчики.
     private static void fsSet(String path, JSONObject plain) throws Exception {
         JSONObject body = new JSONObject().put("fields", plainToFields(plain));
-        Request r = req(FS + "/" + path).patch(RequestBody.create(JSON, body.toString())).build();
+        StringBuilder mask = new StringBuilder();
+        java.util.Iterator<String> it = plain.keys();
+        while (it.hasNext()) {
+            if (mask.length() > 0) mask.append("&");
+            mask.append("updateMask.fieldPaths=").append(java.net.URLEncoder.encode(it.next(), "UTF-8"));
+        }
+        Request r = req(FS + "/" + path + (mask.length() > 0 ? "?" + mask.toString() : ""))
+                .patch(RequestBody.create(JSON, body.toString())).build();
         Response resp = http.newCall(r).execute();
         String s = resp.body() == null ? "" : resp.body().string();
         if (!resp.isSuccessful()) throw new ApiError(extractError(s));
