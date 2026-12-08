@@ -14,7 +14,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -29,15 +28,13 @@ import okhttp3.Response;
 
 public class PikApi {
 
-    private static final String DB = "https://wkontakt-default-rtdb.firebaseio.com";
-    private static final String FIREBASE_API_KEY = "AIzaSyAdMfOvatve4ZhWV4ty3fnWI5IeWjB83CQ";
+    // ==== FIRESTORE REST ====
+    private static final String FS = "https://firestore.googleapis.com/v1/projects/wkontakt-55a00/databases/(default)/documents";
+    private static final String FIREBASE_API_KEY = "AIzaSyC5zl8Q_Io7n8ZS5naBEKV5gJWK2QJvtR0";
     private static final String EMAIL_DOMAIN = "@wkontakt.app";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
-    // пул для параллельной догрузки постов
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
-
-    // время жизни истории: 24 часа, как у больших соцсетей
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
 
     // ==== Сессия ====
@@ -52,109 +49,52 @@ public class PikApi {
         public ApiError(String m) { super(m); }
     }
 
+    // ==== Модели — без изменений ====
     public static class ChatItem {
-        public String id = "";
-        public String title = "";
-        public String avatar = "";
-        public String lastText = "";
-        public String lastSender = "";
-        public long updatedAt = 0;
+        public String id = ""; public String title = ""; public String avatar = "";
+        public String lastText = ""; public String lastSender = ""; public long updatedAt = 0;
         public List<String> members = new ArrayList<>();
     }
-
     public static class MsgItem {
-        public String id = "";
-        public String senderId = "";
-        public String senderName = "";
-        public String avatar = "";
-        public String text = "";
-        public String image = "";
-        public String thumb = "";
+        public String id = ""; public String senderId = ""; public String senderName = ""; public String avatar = "";
+        public String text = ""; public String image = ""; public String thumb = "";
         public List<String> images = new ArrayList<>();
-        public String voice = "";
-        public String audio = "";
-        public String audioName = "";
-        public String video = "";
-        public String videoName = "";
-        public String videoThumb = "";
-        public String pollQuestion = "";
-        public List<String> pollOptions = new ArrayList<>();
-        public Map<Integer, Integer> pollCounts = new HashMap<>();
-        public int myPollVote = -1;
-        public String replyToId = "";
-        public String replyToText = "";
-        public String replyToName = "";
-        public boolean edited = false;
-        public long createdAt = 0;
-        public boolean mine = false;
+        public String voice = ""; public String audio = ""; public String audioName = "";
+        public String video = ""; public String videoName = ""; public String videoThumb = "";
+        public String pollQuestion = ""; public List<String> pollOptions = new ArrayList<>();
+        public Map<Integer, Integer> pollCounts = new HashMap<>(); public int myPollVote = -1;
+        public String replyToId = ""; public String replyToText = ""; public String replyToName = "";
+        public boolean edited = false; public long createdAt = 0; public boolean mine = false;
         public boolean isMine() { return mine; }
     }
-
     public static class PostItem {
-        public String id = "";
-        public String authorId = "";
-        public String author = "";
-        public String authorName = "";
-        public String authorTitle = "";
-        public String authorAvatar = "";
-        public String text = "";
-        public String image = "";
-        public String thumb = "";
+        public String id = ""; public String authorId = ""; public String author = "";
+        public String authorName = ""; public String authorTitle = ""; public String authorAvatar = "";
+        public String text = ""; public String image = ""; public String thumb = "";
         public List<String> images = new ArrayList<>();
-        public String voice = "";
-        public String audio = "";
-        public String audioName = "";
-        public String video = "";
-        public String videoName = "";
-        public String videoThumb = "";
-        public String pollQuestion = "";
-        public List<String> pollOptions = new ArrayList<>();
-        public Map<Integer, Integer> pollCounts = new HashMap<>();
-        public int myPollVote = -1;
-        public Map<String, Integer> reactionCounts = new HashMap<>();
-        public String myReaction = "";
-        public long createdAt = 0;
-        public long time = 0;
-        public boolean isChannel = false;
-        public String targetChatId = "";
-        public String channelId = "";
-        public String channelName = "";
+        public String voice = ""; public String audio = ""; public String audioName = "";
+        public String video = ""; public String videoName = ""; public String videoThumb = "";
+        public String pollQuestion = ""; public List<String> pollOptions = new ArrayList<>();
+        public Map<Integer, Integer> pollCounts = new HashMap<>(); public int myPollVote = -1;
+        public Map<String, Integer> reactionCounts = new HashMap<>(); public String myReaction = "";
+        public long createdAt = 0; public long time = 0;
+        public boolean isChannel = false; public String targetChatId = "";
+        public String channelId = ""; public String channelName = "";
     }
-
     public static class ChannelItem {
-        public String id = "";
-        public String name = "";
-        public String about = "";
-        public String handle = "";
-        public String avatar = "";
-        public String adminId = "";
-        public String adminName = "";
-        public long createdAt = 0;
-        public boolean mine = false;
-        public boolean subscribed = false;
-        public int subscribers = 0;
+        public String id = ""; public String name = ""; public String about = ""; public String handle = "";
+        public String avatar = ""; public String adminId = ""; public String adminName = "";
+        public long createdAt = 0; public boolean mine = false; public boolean subscribed = false; public int subscribers = 0;
     }
-
     public static class UserInfoItem {
-        public String uid = "";
-        public String name = "";
-        public String username = "";
-        public String status = "";
-        public String avatar = "";
+        public String uid = ""; public String name = ""; public String username = ""; public String status = ""; public String avatar = "";
     }
-
     public static class ReactionInfo {
-        public Map<String, Integer> counts = new HashMap<>();
-        public String mine = "";
+        public Map<String, Integer> counts = new HashMap<>(); public String mine = "";
     }
-
-    // история в индексе: только лёгкие поля, медиа лежит отдельно в /storyMedia
     public static class StoryItem {
-        public String id = "";
-        public String authorId = "";
-        public String authorName = "";
-        public String type = "photo"; // photo | video
-        public long createdAt = 0;
+        public String id = ""; public String authorId = ""; public String authorName = "";
+        public String type = "photo"; public long createdAt = 0;
     }
 
     private static final OkHttpClient http = new OkHttpClient.Builder()
@@ -168,7 +108,6 @@ public class PikApi {
     private static final Map<String, String> channelNames = new HashMap<>();
     private static final Map<String, String> channelAvatars = new HashMap<>();
 
-    // публичные обёртки над кешем: для кружков историй и прочего UI
     public static String nameOf(String uid) { return cachedName(uid); }
     public static String avatarOf(String uid) { return cachedUserAvatar(uid); }
 
@@ -198,17 +137,15 @@ public class PikApi {
         myUsername = username;
         myStatus = "";
         myAvatar = "";
-        writeJson("PUT", "/users/" + myUid, new JSONObject()
-                .put("username", myUsername)
-                .put("name", myName)
-                .put("status", "")
-                .put("avatar", ""));
-        writeJson("PATCH", "/usernames", new JSONObject().put(myUsername, myUid));
+        fsSet("users/" + myUid, new JSONObject()
+                .put("username", myUsername).put("name", myName)
+                .put("status", "").put("avatar", ""));
+        fsSet("usernames/" + myUsername, new JSONObject().put("uid", myUid));
     }
 
     private static void loadMyProfile() throws Exception {
         try {
-            JSONObject f = jsonGet("/users/" + myUid);
+            JSONObject f = fsGet("users/" + myUid);
             myName = f.optString("name", "");
             myUsername = f.optString("username", "");
             myStatus = f.optString("status", "");
@@ -220,10 +157,7 @@ public class PikApi {
 
     public static void logout() {
         idToken = ""; myUid = ""; myName = ""; myUsername = ""; myStatus = ""; myAvatar = "";
-        userNames.clear();
-        userAvatars.clear();
-        channelNames.clear();
-        channelAvatars.clear();
+        userNames.clear(); userAvatars.clear(); channelNames.clear(); channelAvatars.clear();
     }
 
     // ===================== ПРОФИЛЬ =====================
@@ -237,17 +171,17 @@ public class PikApi {
         if (usernameChanged) {
             if (!un.matches("^[a-z][a-z0-9_]{2,31}$"))
                 throw new ApiError("Юзернейм: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
-            if (!httpGet(DB + "/usernames/" + un + ".json?auth=" + idToken).equals("null"))
-                throw new ApiError("Юзернейм @" + un + " уже занят");
-            if (!httpGet(DB + "/channelHandles/" + un + ".json?auth=" + idToken).equals("null"))
-                throw new ApiError("Юзернейм @" + un + " уже занят каналом");
+            JSONObject taken = fsGet("usernames/" + un);
+            if (taken.length() > 0) throw new ApiError("Юзернейм @" + un + " уже занят");
+            JSONObject chTaken = fsGet("channelHandles/" + un);
+            if (chTaken.length() > 0) throw new ApiError("Юзернейм @" + un + " уже занят каналом");
         }
-        if (!n.equals(myName) || usernameChanged) {
-            writeJson("PATCH", "/users/" + myUid, new JSONObject().put("name", n).put("username", un));
-        }
+        JSONObject upd = new JSONObject().put("name", n);
+        if (usernameChanged) upd.put("username", un);
+        fsSet("users/" + myUid, upd);
         if (usernameChanged) {
-            writeRaw("PUT", "/usernames/" + un, "\"" + myUid + "\"");
-            if (!myUsername.isEmpty()) httpDelete("/usernames/" + myUsername);
+            fsSet("usernames/" + un, new JSONObject().put("uid", myUid));
+            if (!myUsername.isEmpty()) fsDelete("usernames/" + myUsername);
             myUsername = un;
         }
         myName = n;
@@ -256,17 +190,17 @@ public class PikApi {
 
     public static void updateStatus(String st) throws Exception {
         myStatus = st == null ? "" : st;
-        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("status", myStatus));
+        fsSet("users/" + myUid, new JSONObject().put("status", myStatus));
     }
 
     public static void updateAvatar(String b64) throws Exception {
         myAvatar = b64 == null ? "" : b64;
-        writeJson("PATCH", "/users/" + myUid, new JSONObject().put("avatar", myAvatar));
+        fsSet("users/" + myUid, new JSONObject().put("avatar", myAvatar));
         userAvatars.put(myUid, myAvatar);
     }
 
     public static UserInfoItem loadUserInfo(String uid) throws Exception {
-        JSONObject f = jsonGet("/users/" + uid);
+        JSONObject f = fsGet("users/" + uid);
         UserInfoItem u = new UserInfoItem();
         u.uid = uid;
         u.name = f.optString("name", "");
@@ -280,53 +214,18 @@ public class PikApi {
 
     // ===================== ЧАТЫ =====================
 
-    // Список чатов одним запросом: данные денормализованы в userChats.
-    // Сортировка по updatedAt (убывание): свежий чат сверху, при новом
-    // сообщении чат поднимается.
     public static List<ChatItem> loadChats() throws Exception {
-        JSONObject myChats = jsonGet("/userChats/" + myUid);
+        List<Object[]> docs = fsList("userChats/" + myUid + "/chats");
         List<ChatItem> out = new ArrayList<>();
-        Iterator<String> it = myChats.keys();
-        while (it.hasNext()) {
-            String chatId = it.next();
-            JSONObject e = myChats.optJSONObject(chatId);
-            if (e == null) {
-                // старая запись вида true — классический путь через /chats
-                if (!myChats.optBoolean(chatId)) continue;
-                try {
-                    JSONObject f = jsonGet("/chats/" + chatId);
-                    if (f.length() == 0) continue;
-                    ChatItem c = new ChatItem();
-                    c.id = chatId;
-                    JSONObject members = f.optJSONObject("members");
-                    if (members != null) {
-                        Iterator<String> m = members.keys();
-                        while (m.hasNext()) c.members.add(m.next());
-                    }
-                    JSONObject lm = f.optJSONObject("lastMessage");
-                    if (lm != null) {
-                        c.lastText = lm.optString("text", "");
-                        c.lastSender = lm.optString("senderId", "");
-                    }
-                    c.updatedAt = f.optLong("updatedAt");
-                    if (c.members.size() >= 2) {
-                        String o = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
-                        c.title = cachedName(o);
-                        c.avatar = cachedUserAvatar(o);
-                    } else {
-                        c.title = "Чат";
-                    }
-                    out.add(c);
-                } catch (Exception ex) { /* мёртвая запись */ }
-                continue;
-            }
+        for (Object[] d : docs) {
+            String chatId = (String) d[0];
+            JSONObject e = (JSONObject) d[1];
             ChatItem c = new ChatItem();
             c.id = chatId;
-            c.updatedAt = e.optLong("updatedAt", e.optLong("time"));
+            c.updatedAt = e.optLong("updatedAt");
             c.lastText = e.optString("lastText", "");
             String other = e.optString("otherUid", "");
             if (!other.isEmpty()) {
-                // быстрый путь: имя и аватар уже здесь
                 String nm = e.optString("otherName", "");
                 if (!nm.isEmpty()) userNames.put(other, nm);
                 String av = e.optString("otherAvatar", "");
@@ -337,13 +236,11 @@ public class PikApi {
                 c.members.add(other);
                 out.add(c);
             } else {
-                // старая денормализованная запись — классический путь, поправится при следующем сообщении
                 try {
-                    JSONObject f = jsonGet("/chats/" + chatId);
-                    if (f.length() == 0) continue;
+                    JSONObject f = fsGet("chats/" + chatId);
                     JSONObject members = f.optJSONObject("members");
                     if (members != null) {
-                        Iterator<String> m = members.keys();
+                        java.util.Iterator<String> m = members.keys();
                         while (m.hasNext()) c.members.add(m.next());
                     }
                     JSONObject lm = f.optJSONObject("lastMessage");
@@ -356,11 +253,9 @@ public class PikApi {
                         String o = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
                         c.title = cachedName(o);
                         c.avatar = cachedUserAvatar(o);
-                    } else {
-                        c.title = "Чат";
-                    }
+                    } else c.title = "Чат";
                     out.add(c);
-                } catch (Exception ex) { /* мёртвая запись */ }
+                } catch (Exception ignored) {}
             }
         }
         Collections.sort(out, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
@@ -370,98 +265,79 @@ public class PikApi {
     private static String cachedName(String uid) {
         if (userNames.containsKey(uid)) return userNames.get(uid);
         try {
-            JSONObject f = jsonGet("/users/" + uid);
+            JSONObject f = fsGet("users/" + uid);
             String n = f.optString("name", "");
             if (n.isEmpty()) n = "@" + f.optString("username", "");
             userNames.put(uid, n);
             return n;
-        } catch (Exception e) {
-            return "…";
-        }
+        } catch (Exception e) { return "…"; }
     }
 
     private static String cachedUserAvatar(String uid) {
         if (userAvatars.containsKey(uid)) return userAvatars.get(uid);
         try {
-            JSONObject f = jsonGet("/users/" + uid);
+            JSONObject f = fsGet("users/" + uid);
             String a = f.optString("avatar", "");
             userAvatars.put(uid, a);
             return a;
-        } catch (Exception e) {
-            return "";
-        }
+        } catch (Exception e) { return ""; }
     }
 
     private static String cachedChannelName(String channelId) {
         if (channelNames.containsKey(channelId)) return channelNames.get(channelId);
         try {
-            JSONObject f = jsonGet("/channels/" + channelId);
+            JSONObject f = fsGet("channels/" + channelId);
             String n = f.optString("name", "");
             if (n.isEmpty()) return "";
             channelNames.put(channelId, n);
             return n;
-        } catch (Exception e) {
-            return "";
-        }
+        } catch (Exception e) { return ""; }
     }
 
     private static String cachedChannelAvatar(String channelId) {
         if (channelAvatars.containsKey(channelId)) return channelAvatars.get(channelId);
         try {
-            JSONObject f = jsonGet("/channels/" + channelId);
+            JSONObject f = fsGet("channels/" + channelId);
             String a = f.optString("avatar", "");
             channelAvatars.put(channelId, a);
             return a;
-        } catch (Exception e) {
-            return "";
-        }
+        } catch (Exception e) { return ""; }
     }
 
     public static String startDirectChatByUsername(String username) throws Exception {
         username = username.trim().toLowerCase();
-        String s = httpGet(DB + "/usernames/" + username + ".json?auth=" + idToken);
-        if (s.isEmpty() || s.equals("null")) throw new ApiError("Пользователь @" + username + " не найден");
-        String otherUid = s.replace("\"", "");
+        JSONObject uDoc = fsGet("usernames/" + username);
+        String otherUid = uDoc.optString("uid", "");
+        if (otherUid.isEmpty()) throw new ApiError("Пользователь @" + username + " не найден");
 
-        // детерминированный id: одинаковый у обоих, кто бы чат ни начал
         String a = myUid.compareTo(otherUid) < 0 ? myUid : otherUid;
         String b = myUid.compareTo(otherUid) < 0 ? otherUid : myUid;
         String chatId = "dm_" + a + "_" + b;
         long now = System.currentTimeMillis();
 
-        writeJson("PATCH", "/chats/" + chatId, new JSONObject()
+        fsSet("chats/" + chatId, new JSONObject()
                 .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
                 .put("updatedAt", now));
 
-        // вычищаем ТОЛЬКО дубликаты комнат с этим же человеком.
-        // Чужие чаты не трогаем — они остаются в списке на своих местах.
-        JSONObject myChats = jsonGet("/userChats/" + myUid);
+        List<Object[]> myChats = fsList("userChats/" + myUid + "/chats");
         List<String> dupIds = new ArrayList<>();
-        Iterator<String> it = myChats.keys();
-        while (it.hasNext()) {
-            String oldId = it.next();
+        for (Object[] d : myChats) {
+            String oldId = (String) d[0];
             if (oldId.equals(chatId)) continue;
             if (oldId.startsWith("dm_") && oldId.substring(3).contains(otherUid)) dupIds.add(oldId);
         }
         for (String dupId : dupIds) {
-            try { writeJson("PATCH", "/userChats/" + myUid, new JSONObject().put(dupId, JSONObject.NULL)); } catch (Exception e) {}
-            try { writeJson("PATCH", "/userChats/" + otherUid, new JSONObject().put(dupId, JSONObject.NULL)); } catch (Exception e) {}
-            try { httpDelete("/chats/" + dupId); } catch (Exception e) {}
+            try { fsDelete("userChats/" + myUid + "/chats/" + dupId); } catch (Exception ignored) {}
+            try { fsDelete("userChats/" + otherUid + "/chats/" + dupId); } catch (Exception ignored) {}
+            try { fsDelete("chats/" + dupId); } catch (Exception ignored) {}
         }
 
-        // сразу денормализованные записи — чат появляется в списке у обоих без первого сообщения
-        writeJson("PATCH", "/userChats/" + myUid + "/" + chatId, new JSONObject()
-                .put("otherUid", otherUid)
-                .put("otherName", cachedName(otherUid))
-                .put("otherAvatar", cachedUserAvatar(otherUid))
-                .put("lastText", "")
-                .put("updatedAt", now));
-        writeJson("PATCH", "/userChats/" + otherUid + "/" + chatId, new JSONObject()
-                .put("otherUid", myUid)
-                .put("otherName", myName)
-                .put("otherAvatar", myAvatar)
-                .put("lastText", "")
-                .put("updatedAt", now));
+        fsSet("userChats/" + myUid + "/chats/" + chatId, new JSONObject()
+                .put("otherUid", otherUid).put("otherName", cachedName(otherUid))
+                .put("otherAvatar", cachedUserAvatar(otherUid)).put("lastText", "").put("updatedAt", now));
+        fsSet("userChats/" + otherUid + "/chats/" + chatId, new JSONObject()
+                .put("otherUid", myUid).put("otherName", myName)
+                .put("otherAvatar", myAvatar).put("lastText", "").put("updatedAt", now));
         return chatId;
     }
 
@@ -520,51 +396,41 @@ public class PikApi {
         return m;
     }
 
-    // Полная загрузка (первое открытие чата и кнопка ⟳)
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=100");
-        JSONObject obj = asObject(s);
-        List<String> ids = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) ids.add(it.next());
-        Collections.sort(ids);
+        List<Object[]> docs = fsQueryOrdered("chats/" + chatId, "messages", "createdAt", true, 100);
+        Collections.reverse(docs);
         List<MsgItem> out = new ArrayList<>();
-        for (String id : ids) out.add(parseMsg(id, obj.getJSONObject(id)));
+        for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
         return out;
     }
 
-    // Дёшево: только метка времени чата, без сообщений
     public static long chatUpdatedAt(String chatId) throws Exception {
-        JSONObject f = jsonGet("/chats/" + chatId);
+        JSONObject f = fsGet("chats/" + chatId);
         return f.optLong("updatedAt");
     }
 
-    // Дёшево: только список идентификаторов сообщений (для отслеживания удалений)
     public static List<String> loadMessageIds(String chatId) throws Exception {
-        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken + "&shallow=true");
-        JSONObject obj = asObject(s);
+        List<Object[]> docs = fsList("chats/" + chatId + "/messages");
         List<String> out = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) out.add(it.next());
+        for (Object[] d : docs) out.add((String) d[0]);
         return out;
     }
 
-    // Инкрементально: только сообщения СТРОЖЕ afterKey (по идентификатору)
+    // afterKey — это createdAt последнего известного сообщения (в миллисекундах, строкой)
     public static List<MsgItem> loadNewMessages(String chatId, String afterKey) throws Exception {
-        if (afterKey == null) afterKey = "";
-        String s = httpGet(DB + "/chats/" + chatId + "/messages.json?auth=" + idToken
-                + "&orderBy=%22%24key%22&startAt=%22" + afterKey + "%22&limitToFirst=100");
-        JSONObject obj = asObject(s);
-        List<String> ids = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) ids.add(it.next());
-        Collections.sort(ids);
+        long after = 0;
+        try { after = Long.parseLong(afterKey == null ? "" : afterKey.trim()); } catch (Exception ignored) {}
+        if (after <= 0) return loadMessages(chatId);
+        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "createdAt"))
+                .put("op", "GREATER_THAN")
+                .put("value", toFs(after)));
+        List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", 100);
         List<MsgItem> out = new ArrayList<>();
-        for (String id : ids) out.add(parseMsg(id, obj.getJSONObject(id)));
+        for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
         return out;
     }
 
-    // otherUid из детерминированного id dm-чата
     private static String otherUidOf(String chatId) {
         if (chatId == null || !chatId.startsWith("dm_")) return "";
         String rest = chatId.substring(3);
@@ -596,16 +462,15 @@ public class PikApi {
         return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, null, null, null);
     }
 
-    // полная отправка: фото (до 6), голос, аудио, опрос, ответ-цитата, видео
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb) throws Exception {
         if (text == null) text = "";
-        final boolean hasVoice = voice != null && !voice.isEmpty();
-        final boolean hasAudio = audio != null && !audio.isEmpty();
-        final boolean hasVideo = video != null && !video.isEmpty();
-        final boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
+        boolean hasVoice = voice != null && !voice.isEmpty();
+        boolean hasAudio = audio != null && !audio.isEmpty();
+        boolean hasVideo = video != null && !video.isEmpty();
+        boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
-        final boolean hasReply = replyToId != null && !replyToId.isEmpty();
-        final JSONArray imgsArr = new JSONArray();
+        boolean hasReply = replyToId != null && !replyToId.isEmpty();
+        JSONArray imgsArr = new JSONArray();
         String firstImg = "";
         if (images != null) {
             for (String s : images) {
@@ -614,41 +479,29 @@ public class PikApi {
                 if (firstImg.isEmpty()) firstImg = s;
             }
         }
-        final long now = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
-                .put("text", text)
-                .put("senderId", myUid)
-                .put("createdAt", now);
-        if (imgsArr.length() > 0) {
-            fields.put("images", imgsArr);
-            fields.put("image", firstImg); // совместимость со старыми сборками
-        }
+                .put("text", text).put("senderId", myUid).put("createdAt", now);
+        if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (hasVoice) fields.put("voice", voice);
-        if (hasAudio) {
-            fields.put("audio", audio);
-            fields.put("audioName", audioName == null ? "" : audioName);
-        }
+        if (hasAudio) fields.put("audio", audio).put("audioName", audioName == null ? "" : audioName);
         if (hasVideo) {
-            fields.put("video", video);
-            fields.put("videoName", videoName == null ? "" : videoName);
+            fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
         if (hasPoll) {
             JSONArray po = new JSONArray();
             for (String s : pollOptions) po.put(s);
-            fields.put("pollQuestion", pollQuestion);
-            fields.put("pollOptions", po);
+            fields.put("pollQuestion", pollQuestion).put("pollOptions", po);
         }
         if (hasReply) {
             String rt = replyToText == null ? "" : replyToText;
             if (rt.length() > 120) rt = rt.substring(0, 120) + "…";
-            fields.put("replyToId", replyToId)
-                  .put("replyToText", rt)
+            fields.put("replyToId", replyToId).put("replyToText", rt)
                   .put("replyToName", replyToName == null ? "" : replyToName);
         }
 
-        // превью без картинки — список чатов не будет таскать фото при каждом открытии
         String previewTmp = text;
         if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
         if (previewTmp.isEmpty() && hasVoice) previewTmp = "Голосовое сообщение";
@@ -656,35 +509,27 @@ public class PikApi {
         if (previewTmp.isEmpty() && hasAudio) previewTmp = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
         if (previewTmp.isEmpty() && imgsArr.length() > 1) previewTmp = "Фото (" + imgsArr.length() + ")";
         if (previewTmp.isEmpty() && imgsArr.length() == 1) previewTmp = "Фото";
-        final String preview = previewTmp; // final-копия для лямбд
+        final String preview = previewTmp;
 
-        // денормализация списка чатов: патчим userChats обоих участников.
-        // updatedAt поднимает чат на верх списка при каждом новом сообщении.
         final String other = otherUidOf(chatId);
-        JSONObject myEntry = new JSONObject()
-                .put("otherUid", other)
-                .put("otherName", cachedName(other))
+        final JSONObject myEntry = new JSONObject()
+                .put("otherUid", other).put("otherName", cachedName(other))
                 .put("otherAvatar", cachedUserAvatar(other))
-                .put("lastText", preview)
-                .put("updatedAt", now);
+                .put("lastText", preview).put("updatedAt", now);
 
-        // четыре запроса летят параллельно, а не друг за другом
         final JSONObject[] resp = new JSONObject[1];
         final Exception[] err = new Exception[4];
-        Thread t1 = new Thread(() -> { try { resp[0] = writeJson("POST", "/chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
-        Thread t2 = new Thread(() -> { try { writeJson("PATCH", "/chats/" + chatId, new JSONObject()
+        Thread t1 = new Thread(() -> { try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
+        Thread t2 = new Thread(() -> { try { fsSet("chats/" + chatId, new JSONObject()
                 .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
                 .put("updatedAt", now)); } catch (Exception e) { err[1] = e; } });
-        Thread t3 = new Thread(() -> { try { writeJson("PATCH", "/userChats/" + myUid + "/" + chatId, myEntry); } catch (Exception e) { err[2] = e; } });
+        Thread t3 = new Thread(() -> { try { fsSet("userChats/" + myUid + "/chats/" + chatId, myEntry); } catch (Exception e) { err[2] = e; } });
         Thread t4 = new Thread(() -> {
             if (other.isEmpty()) return;
             try {
-                writeJson("PATCH", "/userChats/" + other + "/" + chatId, new JSONObject()
-                        .put("otherUid", myUid)
-                        .put("otherName", myName)
-                        .put("otherAvatar", myAvatar)
-                        .put("lastText", preview)
-                        .put("updatedAt", now));
+                fsSet("userChats/" + other + "/chats/" + chatId, new JSONObject()
+                        .put("otherUid", myUid).put("otherName", myName)
+                        .put("otherAvatar", myAvatar).put("lastText", preview).put("updatedAt", now));
             } catch (Exception e) { err[3] = e; }
         });
         t1.start(); t2.start(); t3.start(); t4.start();
@@ -696,52 +541,43 @@ public class PikApi {
         if (err[1] != null) throw err[1];
         if (err[2] != null) throw err[2];
         if (err[3] != null) throw err[3];
-        return resp[0] == null ? "" : resp[0].optString("name", "");
+        return resp[0] == null ? "" : (String) resp[0].optString("id", "");
     }
 
     public static void deleteMessage(String chatId, String msgId) throws Exception {
-        httpDelete("/chats/" + chatId + "/messages/" + msgId);
-        try { httpDelete("/pollVotes/" + chatId + "/" + msgId); } catch (Exception ignored) {}
+        fsDelete("chats/" + chatId + "/messages/" + msgId);
+        try { fsDelete("pollVotes/" + pollDocId(chatId, msgId)); } catch (Exception ignored) {}
+        try { fsDelete("reactions/" + reactDocId(chatId, msgId)); } catch (Exception ignored) {}
     }
 
-    // правка своего сообщения: перезаписываем текст, ставим пометку
     public static void editMessage(String chatId, String msgId, String newText) throws Exception {
-        writeJson("PATCH", "/chats/" + chatId + "/messages/" + msgId,
+        fsSet("chats/" + chatId + "/messages/" + msgId,
                 new JSONObject().put("text", newText == null ? "" : newText).put("edited", true));
     }
 
     // ===================== ИСТОРИИ =====================
 
-    // публикация: сначала медиа (получаем push-id), потом лёгкий индекс.
-    // Если приложение умрёт между шагами — останется мусор в storyMedia без
-    // записи в индексе, который никто не увидит; обратное сломало бы кружочки.
     public static void publishStory(String type, String media, String thumb) throws Exception {
         if (media == null || media.isEmpty()) throw new ApiError("Пустая история");
         if (!"photo".equals(type) && !"video".equals(type)) type = "photo";
         JSONObject m = new JSONObject().put("media", media);
         if (thumb != null && !thumb.isEmpty()) m.put("thumb", thumb);
-        JSONObject resp = writeJson("POST", "/storyMedia", m);
-        String id = resp.optString("name", "");
+        JSONObject resp = fsPost("storyMedia", m);
+        String id = resp.optString("id", "");
         if (id.isEmpty()) throw new ApiError("Не удалось сохранить историю");
-        writeJson("PUT", "/stories/" + id, new JSONObject()
-                .put("authorId", myUid)
-                .put("authorName", myName)
-                .put("type", type)
-                .put("createdAt", System.currentTimeMillis()));
+        fsSet("stories/" + id, new JSONObject()
+                .put("authorId", myUid).put("authorName", myName)
+                .put("type", type).put("createdAt", System.currentTimeMillis()));
     }
 
-    // лёгкий индекс одним GET: id, автор, тип, время. Просроченные (>24ч)
-    // вычищаем тут же, молча — серверного крона у нас нет, чистит первый клиент.
     public static List<StoryItem> loadStoryIndex() throws Exception {
-        JSONObject obj = jsonGet("/stories");
+        List<Object[]> docs = fsQueryOrdered("", "stories", "createdAt", true, 50);
         long now = System.currentTimeMillis();
         List<StoryItem> out = new ArrayList<>();
         List<String> expired = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String id = it.next();
-            JSONObject f = obj.optJSONObject(id);
-            if (f == null) { expired.add(id); continue; }
+        for (Object[] d : docs) {
+            String id = (String) d[0];
+            JSONObject f = (JSONObject) d[1];
             long created = f.optLong("createdAt");
             if (created > 0 && now - created > STORY_TTL_MS) { expired.add(id); continue; }
             StoryItem s = new StoryItem();
@@ -753,138 +589,177 @@ public class PikApi {
             out.add(s);
         }
         for (String id : expired) {
-            try { httpDelete("/stories/" + id); } catch (Exception ignored) {}
-            try { httpDelete("/storyMedia/" + id); } catch (Exception ignored) {}
+            try { fsDelete("stories/" + id); } catch (Exception ignored) {}
+            try { fsDelete("storyMedia/" + id); } catch (Exception ignored) {}
         }
         return out;
     }
 
-    // медиа истории грузим только в момент просмотра: [полное медиа, миниатюра]
     public static String[] loadStoryMedia(String storyId) throws Exception {
-        JSONObject f = jsonGet("/storyMedia/" + storyId);
+        JSONObject f = fsGet("storyMedia/" + storyId);
         return new String[]{ f.optString("media", ""), f.optString("thumb", "") };
     }
 
     // ===================== ОПРОСЫ =====================
+    // Документ pollVotes/{scopeId}__{msgId}: {scopeId, msgId, votes: {uid: вариант}}
 
-    // один запрос на весь scope: msgId → (вариант → количество)
+    private static String pollDocId(String scopeId, String msgId) { return scopeId + "__" + msgId; }
+    private static String reactDocId(String scopeId, String msgId) { return scopeId + "__" + msgId; }
+
     public static Map<String, Map<Integer, Integer>> loadAllPollVotes(String scopeId) throws Exception {
-        JSONObject obj = jsonGet("/pollVotes/" + scopeId);
+        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "scopeId"))
+                .put("op", "EQUAL").put("value", toFs(scopeId)));
+        List<Object[]> docs = fsQuery("", "pollVotes", where, null, null, 500);
         Map<String, Map<Integer, Integer>> out = new HashMap<>();
-        Iterator<String> msgIt = obj.keys();
-        while (msgIt.hasNext()) {
-            String msgId = msgIt.next();
-            JSONObject per = obj.optJSONObject(msgId);
-            if (per == null) continue;
+        for (Object[] d : docs) {
+            JSONObject f = (JSONObject) d[1];
+            String msgId = f.optString("msgId", "");
+            if (msgId.isEmpty()) msgId = ((String) d[0]).substring(scopeId.length() + 2);
+            JSONObject votes = f.optJSONObject("votes");
             Map<Integer, Integer> counts = new HashMap<>();
-            Iterator<String> u = per.keys();
-            while (u.hasNext()) {
-                String uid = u.next();
-                int opt = per.optInt(uid, -1);
-                if (opt < 0) continue; // мусор от старой схемы игнорируем
-                Integer c = counts.get(opt);
-                counts.put(opt, (c == null ? 0 : c) + 1);
+            if (votes != null) {
+                java.util.Iterator<String> u = votes.keys();
+                while (u.hasNext()) {
+                    String uid = u.next();
+                    int opt = (int) votes.optLong(uid, -1);
+                    if (opt < 0) continue;
+                    Integer c = counts.get(opt);
+                    counts.put(opt, (c == null ? 0 : c) + 1);
+                }
             }
             out.put(msgId, counts);
         }
         return out;
     }
 
-    // один запрос на весь scope: msgId → мой вариант
     public static Map<String, Integer> loadMyPollVotes(String scopeId) throws Exception {
-        JSONObject obj = jsonGet("/pollVotes/" + scopeId);
+        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "scopeId"))
+                .put("op", "EQUAL").put("value", toFs(scopeId)));
+        List<Object[]> docs = fsQuery("", "pollVotes", where, null, null, 500);
         Map<String, Integer> out = new HashMap<>();
-        Iterator<String> msgIt = obj.keys();
-        while (msgIt.hasNext()) {
-            String msgId = msgIt.next();
-            JSONObject per = obj.optJSONObject(msgId);
-            if (per != null && per.has(myUid)) out.put(msgId, per.optInt(myUid, -1));
+        for (Object[] d : docs) {
+            JSONObject f = (JSONObject) d[1];
+            String msgId = f.optString("msgId", "");
+            JSONObject votes = f.optJSONObject("votes");
+            if (msgId.isEmpty() || votes == null) continue;
+            if (votes.has(myUid)) out.put(msgId, (int) votes.optLong(myUid, -1));
         }
         return out;
     }
 
     public static Map<Integer, Integer> loadPollCounts(String scopeId, String msgId) throws Exception {
-        JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
+        JSONObject f = fsGet("pollVotes/" + pollDocId(scopeId, msgId));
         Map<Integer, Integer> out = new HashMap<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String uid = it.next();
-            int opt = obj.optInt(uid, -1);
-            if (opt < 0) continue;
-            Integer c = out.get(opt);
-            out.put(opt, (c == null ? 0 : c) + 1);
+        JSONObject votes = f.optJSONObject("votes");
+        if (votes != null) {
+            java.util.Iterator<String> it = votes.keys();
+            while (it.hasNext()) {
+                String uid = it.next();
+                int opt = (int) votes.optLong(uid, -1);
+                if (opt < 0) continue;
+                Integer c = out.get(opt);
+                out.put(opt, (c == null ? 0 : c) + 1);
+            }
         }
         return out;
     }
 
     public static int loadMyPollVote(String scopeId, String msgId) throws Exception {
-        JSONObject obj = jsonGet("/pollVotes/" + scopeId + "/" + msgId);
-        return obj.optInt(myUid, -1);
+        JSONObject f = fsGet("pollVotes/" + pollDocId(scopeId, msgId));
+        JSONObject votes = f.optJSONObject("votes");
+        if (votes == null) return -1;
+        return (int) votes.optLong(myUid, -1);
     }
 
-    // один голос на человека: тап по другому варианту перезаписывает прежний голос
     public static void votePoll(String scopeId, String msgId, int optIdx) throws Exception {
         int my = -1;
         try { my = loadMyPollVote(scopeId, msgId); } catch (Exception ignored) {}
         if (my == optIdx) return;
-        writeRaw("PUT", "/pollVotes/" + scopeId + "/" + msgId + "/" + myUid, String.valueOf(optIdx));
+        fsSet("pollVotes/" + pollDocId(scopeId, msgId), new JSONObject()
+                .put("scopeId", scopeId).put("msgId", msgId)
+                .put("votes", new JSONObject().put(myUid, (long) optIdx)));
     }
 
     // ===================== РЕАКЦИИ =====================
+    // Документ reactions/{scopeId}__{postId}: {scopeId, postId, emoji: {emoji: {uid: true}}}
 
-    // один запрос на весь scope: postId → агрегат (счётчики + моя реакция)
     public static Map<String, ReactionInfo> loadAllReactions(String scopeId) throws Exception {
-        JSONObject obj = jsonGet("/reactions/" + scopeId);
+        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                .put("field", new JSONObject().put("fieldPath", "scopeId"))
+                .put("op", "EQUAL").put("value", toFs(scopeId)));
+        List<Object[]> docs = fsQuery("", "reactions", where, null, null, 500);
         Map<String, ReactionInfo> out = new HashMap<>();
-        Iterator<String> pIt = obj.keys();
-        while (pIt.hasNext()) {
-            String postId = pIt.next();
-            JSONObject per = obj.optJSONObject(postId);
-            if (per == null) continue;
-            ReactionInfo r = new ReactionInfo();
-            Iterator<String> eIt = per.keys();
-            while (eIt.hasNext()) {
-                String emoji = eIt.next();
-                JSONObject uids = per.optJSONObject(emoji);
-                if (uids == null) continue;
-                r.counts.put(emoji, uids.length());
-                if (uids.has(myUid)) r.mine = emoji;
-            }
-            out.put(postId, r);
+        for (Object[] d : docs) {
+            JSONObject f = (JSONObject) d[1];
+            String postId = f.optString("postId", "");
+            if (postId.isEmpty()) continue;
+            out.put(postId, parseReactionDoc(f));
         }
         return out;
     }
 
-    public static ReactionInfo loadReactions(String scopeId, String postId) throws Exception {
-        JSONObject obj = jsonGet("/reactions/" + scopeId + "/" + postId);
+    private static ReactionInfo parseReactionDoc(JSONObject f) {
         ReactionInfo r = new ReactionInfo();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String emoji = it.next();
-            JSONObject uids = obj.optJSONObject(emoji);
-            if (uids == null) continue;
-            r.counts.put(emoji, uids.length());
-            if (uids.has(myUid)) r.mine = emoji;
+        JSONObject emoji = f.optJSONObject("emoji");
+        if (emoji != null) {
+            java.util.Iterator<String> eIt = emoji.keys();
+            while (eIt.hasNext()) {
+                String e = eIt.next();
+                JSONObject uids = emoji.optJSONObject(e);
+                if (uids == null) continue;
+                r.counts.put(e, uids.length());
+                if (uids.has(myUid)) r.mine = e;
+            }
         }
         return r;
     }
 
+    public static ReactionInfo loadReactions(String scopeId, String postId) throws Exception {
+        JSONObject f = fsGet("reactions/" + reactDocId(scopeId, postId));
+        ReactionInfo r = parseReactionDoc(f);
+        return r;
+    }
+
     public static void toggleReaction(String scopeId, String postId, String emoji) throws Exception {
-        ReactionInfo r = loadReactions(scopeId, postId);
-        if (emoji.equals(r.mine)) {
-            httpDelete("/reactions/" + scopeId + "/" + postId + "/" + emoji + "/" + myUid);
-        } else {
-            if (!r.mine.isEmpty()) {
-                try { httpDelete("/reactions/" + scopeId + "/" + postId + "/" + r.mine + "/" + myUid); } catch (Exception ignored) {}
+        String docPath = "reactions/" + reactDocId(scopeId, postId);
+        JSONObject f = fsGet(docPath);
+        JSONObject emojiMap = f.optJSONObject("emoji");
+        if (emojiMap == null) emojiMap = new JSONObject();
+        String mine = "";
+        java.util.Iterator<String> eIt = emojiMap.keys();
+        while (eIt.hasNext()) {
+            String e = eIt.next();
+            JSONObject uids = emojiMap.optJSONObject(e);
+            if (uids != null && uids.has(myUid)) { mine = e; break; }
+        }
+        if (emoji.equals(mine)) {
+            JSONObject bucket = emojiMap.optJSONObject(emoji);
+            if (bucket != null) {
+                bucket.remove(myUid);
+                if (bucket.length() == 0) emojiMap.remove(emoji); else emojiMap.put(emoji, bucket);
             }
-            writeJson("PUT", "/reactions/" + scopeId + "/" + postId + "/" + emoji + "/" + myUid,
-                    new JSONObject().put("v", true));
+            fsPatchField(docPath, "emoji", emojiMap.length() == 0 ? null : emojiMap);
+        } else {
+            if (!mine.isEmpty()) {
+                JSONObject prev = emojiMap.optJSONObject(mine);
+                if (prev != null) {
+                    prev.remove(myUid);
+                    if (prev.length() == 0) emojiMap.remove(mine); else emojiMap.put(mine, prev);
+                }
+            }
+            JSONObject bucket = emojiMap.optJSONObject(emoji);
+            if (bucket == null) bucket = new JSONObject();
+            bucket.put(myUid, true);
+            emojiMap.put(emoji, bucket);
+            fsSet(docPath, new JSONObject()
+                    .put("scopeId", scopeId).put("postId", postId).put("emoji", emojiMap));
         }
     }
 
     // ===================== СТЕНА =====================
 
-    // старые перегрузки для совместимости
     public static void publishWallPost(String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
@@ -897,7 +772,6 @@ public class PikApi {
         publishWallPost(text, imgs, null, null, null, null, null, thumb, null, null, null);
     }
 
-    // полная публикация на стене: фото (до 6), голос, аудио, опрос, видео
     public static void publishWallPost(String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb, String video, String videoName, String videoThumb) throws Exception {
         long now = System.currentTimeMillis();
         JSONArray imgsArr = new JSONArray();
@@ -912,47 +786,35 @@ public class PikApi {
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
         JSONObject fields = new JSONObject()
-                .put("authorId", myUid)
-                .put("authorName", myName)
-                .put("text", text == null ? "" : text)
-                .put("createdAt", now);
-        if (imgsArr.length() > 0) {
-            fields.put("images", imgsArr);
-            fields.put("image", firstImg); // совместимость со старыми сборками
-        }
+                .put("authorId", myUid).put("authorName", myName)
+                .put("text", text == null ? "" : text).put("createdAt", now);
+        if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (voice != null && !voice.isEmpty()) fields.put("voice", voice);
         if (audio != null && !audio.isEmpty()) {
-            fields.put("audio", audio);
-            fields.put("audioName", audioName == null ? "" : audioName);
+            fields.put("audio", audio).put("audioName", audioName == null ? "" : audioName);
         }
         if (hasPoll) {
             JSONArray po = new JSONArray();
             for (String s : pollOptions) po.put(s);
-            fields.put("pollQuestion", pollQuestion);
-            fields.put("pollOptions", po);
+            fields.put("pollQuestion", pollQuestion).put("pollOptions", po);
         }
         if (video != null && !video.isEmpty()) {
-            fields.put("video", video);
-            fields.put("videoName", videoName == null ? "" : videoName);
+            fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
-        JSONObject resp = writeJson("POST", "/posts", fields);
-        String id = resp.optString("name", "");
-        if (!id.isEmpty()) writeJson("PATCH", "/userPosts/" + myUid, new JSONObject().put(id, true));
+        JSONObject resp = fsPost("posts", fields);
+        String id = resp.optString("id", "");
+        if (!id.isEmpty()) fsSet("userPosts/" + myUid, new JSONObject().put(id, true));
     }
 
-    public static List<PostItem> loadMyWall() throws Exception {
-        return loadUserWall(myUid);
-    }
+    public static List<PostItem> loadMyWall() throws Exception { return loadUserWall(myUid); }
 
-    // параллельная догрузка постов: пул из 6 потоков вместо очереди по одному
     public static List<PostItem> loadUserWall(String uid) throws Exception {
-        JSONObject idx = jsonGet("/userPosts/" + uid);
+        JSONObject idx = fsGet("userPosts/" + uid);
         List<String> ids = new ArrayList<>();
-        Iterator<String> it = idx.keys();
+        java.util.Iterator<String> it = idx.keys();
         while (it.hasNext()) ids.add(it.next());
-        Collections.sort(ids, Collections.reverseOrder());
         if (ids.size() > 50) ids = ids.subList(0, 50);
 
         final Map<String, JSONObject> raw = new HashMap<>();
@@ -961,7 +823,7 @@ public class PikApi {
         for (final String id : ids) {
             fs.add(pool.submit(() -> {
                 try {
-                    JSONObject f = jsonGet("/posts/" + id);
+                    JSONObject f = fsGet("posts/" + id);
                     synchronized (lock) { if (f.length() > 0) raw.put(id, f); }
                 } catch (Exception ignored) {}
             }));
@@ -979,19 +841,14 @@ public class PikApi {
     }
 
     public static void deleteWallPost(String postId) throws Exception {
-        httpDelete("/posts/" + postId);
-        httpDelete("/userPosts/" + myUid + "/" + postId);
+        fsDelete("posts/" + postId);
+        fsPatchField("userPosts/" + myUid, postId, null);
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
-        String s = httpGet(DB + "/posts.json?auth=" + idToken + "&orderBy=%22%24key%22&limitToLast=30");
-        JSONObject obj = asObject(s);
-        List<String> ids = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) ids.add(it.next());
-        Collections.sort(ids, Collections.reverseOrder());
+        List<Object[]> docs = fsQueryOrdered("", "posts", "createdAt", true, 30);
         List<PostItem> out = new ArrayList<>();
-        for (String id : ids) out.add(parsePost(id, obj.getJSONObject(id)));
+        for (Object[] d : docs) out.add(parsePost((String) d[0], (JSONObject) d[1]));
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
     }
@@ -1030,7 +887,6 @@ public class PikApi {
                 p.authorName = p.channelName;
                 p.author = p.channelName;
             }
-            // аватар — из канала, а не из профиля владельца; fallback на владельца, если у канала фото нет
             String chAv = cachedChannelAvatar(p.channelId);
             if (!chAv.isEmpty()) p.authorAvatar = chAv;
         }
@@ -1041,20 +897,22 @@ public class PikApi {
 
     public static String createChannel(String name, String about) throws Exception {
         long now = System.currentTimeMillis();
-        JSONObject resp = writeJson("POST", "/channels", new JSONObject()
-                .put("name", name)
-                .put("about", about == null ? "" : about)
-                .put("adminId", myUid)
-                .put("createdAt", now));
-        String id = resp.optString("name", "");
-        if (!id.isEmpty()) writeJson("PATCH", "/userChannels/" + myUid, new JSONObject().put(id, true));
+        JSONObject resp = fsPost("channels", new JSONObject()
+                .put("name", name).put("about", about == null ? "" : about)
+                .put("adminId", myUid).put("createdAt", now));
+        String id = resp.optString("id", "");
+        if (!id.isEmpty()) fsSet("userChannels/" + myUid, new JSONObject().put(id, true));
         return id;
     }
 
     public static ChannelItem loadChannel(String channelId) throws Exception {
-        JSONObject f = jsonGet("/channels/" + channelId);
+        JSONObject f = fsGet("channels/" + channelId);
+        return parseChannel(channelId, f);
+    }
+
+    private static ChannelItem parseChannel(String id, JSONObject f) {
         ChannelItem c = new ChannelItem();
-        c.id = channelId;
+        c.id = id;
         c.name = f.optString("name", "");
         c.about = f.optString("about", "");
         c.handle = f.optString("handle", "");
@@ -1068,25 +926,33 @@ public class PikApi {
             c.subscribers = subs.length();
             c.subscribed = subs.has(myUid);
         }
-        channelNames.put(channelId, c.name);
-        channelAvatars.put(channelId, c.avatar);
+        channelNames.put(id, c.name);
+        channelAvatars.put(id, c.avatar);
         return c;
     }
 
     public static void subscribeChannel(String channelId) throws Exception {
-        writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, true));
+        JSONObject f = fsGet("channels/" + channelId);
+        JSONObject subs = f.optJSONObject("subscribers");
+        if (subs == null) subs = new JSONObject();
+        subs.put(myUid, true);
+        fsPatchField("channels/" + channelId, "subscribers", subs);
     }
 
     public static void unsubscribeChannel(String channelId) throws Exception {
-        writeJson("PATCH", "/channels/" + channelId + "/subscribers", new JSONObject().put(myUid, JSONObject.NULL));
+        JSONObject f = fsGet("channels/" + channelId);
+        JSONObject subs = f.optJSONObject("subscribers");
+        if (subs == null) subs = new JSONObject();
+        subs.remove(myUid);
+        fsPatchField("channels/" + channelId, "subscribers", subs.length() == 0 ? null : subs);
     }
 
     // ===================== НИКИ И НАСТРОЙКИ КАНАЛОВ =====================
 
     public static boolean isHandleTaken(String handle) throws Exception {
         handle = handle.trim().toLowerCase();
-        if (httpGet(DB + "/usernames/" + handle + ".json?auth=" + idToken).length() > 4) return true;
-        return !httpGet(DB + "/channelHandles/" + handle + ".json?auth=" + idToken).equals("null");
+        if (fsGet("usernames/" + handle).length() > 0) return true;
+        return fsGet("channelHandles/" + handle).length() > 0;
     }
 
     public static void validateHandle(String handle) throws Exception {
@@ -1100,47 +966,46 @@ public class PikApi {
         if (!h.isEmpty()) validateHandle(h);
         String id = createChannel(name, about);
         if (!h.isEmpty()) {
-            writeJson("PUT", "/channelHandles/" + h, new JSONObject().put("channelId", id));
-            writeJson("PATCH", "/channels/" + id, new JSONObject().put("handle", h));
+            fsSet("channelHandles/" + h, new JSONObject().put("channelId", id));
+            fsSet("channels/" + id, new JSONObject().put("handle", h));
         }
         return id;
     }
 
     public static void updateChannelInfo(String channelId, String name, String about) throws Exception {
-        JSONObject ch = jsonGet("/channels/" + channelId);
+        JSONObject ch = fsGet("channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять канал");
         JSONObject upd = new JSONObject();
         if (name != null && !name.isEmpty()) upd.put("name", name);
         if (about != null) upd.put("about", about);
-        if (upd.length() > 0) writeJson("PATCH", "/channels/" + channelId, upd);
+        if (upd.length() > 0) fsSet("channels/" + channelId, upd);
         channelNames.put(channelId, name == null ? "" : name);
     }
 
     public static void updateChannelHandle(String channelId, String handle) throws Exception {
         String h = (handle == null) ? "" : handle.trim().toLowerCase();
-        JSONObject ch = jsonGet("/channels/" + channelId);
+        JSONObject ch = fsGet("channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять ник канала");
         String old = ch.optString("handle", "");
         if (!h.isEmpty() && !h.equals(old)) validateHandle(h);
-        if (!old.isEmpty() && !old.equals(h)) httpDelete("/channelHandles/" + old);
+        if (!old.isEmpty() && !old.equals(h)) fsDelete("channelHandles/" + old);
         if (!h.isEmpty()) {
-            writeJson("PUT", "/channelHandles/" + h, new JSONObject().put("channelId", channelId));
-            writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("handle", h));
+            fsSet("channelHandles/" + h, new JSONObject().put("channelId", channelId));
+            fsSet("channels/" + channelId, new JSONObject().put("handle", h));
         }
     }
 
     public static void updateChannelAvatar(String channelId, String b64) throws Exception {
-        JSONObject ch = jsonGet("/channels/" + channelId);
+        JSONObject ch = fsGet("channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять фото канала");
-        writeJson("PATCH", "/channels/" + channelId, new JSONObject().put("avatar", b64 == null ? "" : b64));
+        fsSet("channels/" + channelId, new JSONObject().put("avatar", b64 == null ? "" : b64));
         channelAvatars.put(channelId, b64 == null ? "" : b64);
     }
 
     public static ChannelItem findChannelByHandle(String handle) throws Exception {
         handle = handle.trim().toLowerCase().replaceFirst("^@", "");
-        String s = httpGet(DB + "/channelHandles/" + handle + ".json?auth=" + idToken);
-        if (s.equals("null") || s.isEmpty()) throw new ApiError("Канал @" + handle + " не найден");
-        String channelId = new JSONObject(s).optString("channelId", "");
+        JSONObject hDoc = fsGet("channelHandles/" + handle);
+        String channelId = hDoc.optString("channelId", "");
         if (channelId.isEmpty()) throw new ApiError("Канал @" + handle + " не найден");
         return loadChannel(channelId);
     }
@@ -1163,9 +1028,8 @@ public class PikApi {
         publishChannelPost(channelId, channelName, text, images, voice, audio, audioName, pollQuestion, pollOptions, thumb, null, null, null);
     }
 
-    // полная публикация в канале: фото (до 6), голос, аудио, опрос, видео
     public static void publishChannelPost(String channelId, String channelName, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String thumb, String video, String videoName, String videoThumb) throws Exception {
-        JSONObject ch = jsonGet("/channels/" + channelId);
+        JSONObject ch = fsGet("channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Писать в канал может только владелец");
         long now = System.currentTimeMillis();
         String author = (channelName == null || channelName.isEmpty()) ? ch.optString("name", "") : channelName;
@@ -1181,95 +1045,55 @@ public class PikApi {
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
         JSONObject fields = new JSONObject()
-                .put("authorId", myUid)
-                .put("authorName", author)
-                .put("channelName", author)
-                .put("text", text == null ? "" : text)
-                .put("createdAt", now)
-                .put("channelId", channelId);
-        if (imgsArr.length() > 0) {
-            fields.put("images", imgsArr);
-            fields.put("image", firstImg); // совместимость со старыми сборками
-        }
+                .put("authorId", myUid).put("authorName", author).put("channelName", author)
+                .put("text", text == null ? "" : text).put("createdAt", now).put("channelId", channelId);
+        if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (voice != null && !voice.isEmpty()) fields.put("voice", voice);
         if (audio != null && !audio.isEmpty()) {
-            fields.put("audio", audio);
-            fields.put("audioName", audioName == null ? "" : audioName);
+            fields.put("audio", audio).put("audioName", audioName == null ? "" : audioName);
         }
         if (hasPoll) {
             JSONArray po = new JSONArray();
             for (String s : pollOptions) po.put(s);
-            fields.put("pollQuestion", pollQuestion);
-            fields.put("pollOptions", po);
+            fields.put("pollQuestion", pollQuestion).put("pollOptions", po);
         }
         if (video != null && !video.isEmpty()) {
-            fields.put("video", video);
-            fields.put("videoName", videoName == null ? "" : videoName);
+            fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
-        JSONObject resp = writeJson("POST", "/channelPosts/" + channelId, fields);
-        String id = resp.optString("name", "");
-        if (!id.isEmpty()) writeJson("PUT", "/posts/" + id, fields);
+        JSONObject resp = fsPost("channelPosts/" + channelId + "/posts", fields);
+        String id = resp.optString("id", "");
+        if (!id.isEmpty()) fsSet("posts/" + id, fields);
     }
 
     public static List<ChannelItem> loadChannels() throws Exception {
-        JSONObject obj = jsonGet("/channels");
+        List<Object[]> docs = fsList("channels");
         List<ChannelItem> out = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) {
-            String id = it.next();
-            JSONObject f = obj.getJSONObject(id);
-            ChannelItem c = new ChannelItem();
-            c.id = id;
-            c.name = f.optString("name", "");
-            c.about = f.optString("about", "");
-            c.handle = f.optString("handle", "");
-            c.avatar = f.optString("avatar", "");
-            c.adminId = f.optString("adminId", "");
-            c.adminName = cachedName(c.adminId);
-            c.createdAt = f.optLong("createdAt");
-            c.mine = c.adminId.equals(myUid);
-            JSONObject subs = f.optJSONObject("subscribers");
-            if (subs != null) {
-                c.subscribers = subs.length();
-                c.subscribed = subs.has(myUid);
-            }
-            channelNames.put(id, c.name);
-            channelAvatars.put(id, c.avatar);
-            out.add(c);
-        }
+        for (Object[] d : docs) out.add(parseChannel((String) d[0], (JSONObject) d[1]));
         Collections.sort(out, (a, b) -> Long.compare(a.createdAt, b.createdAt));
         return out;
     }
 
     public static List<PostItem> loadChannelPosts(String channelId) throws Exception {
-        JSONObject chObj = jsonGet("/channels/" + channelId);
+        JSONObject chObj = fsGet("channels/" + channelId);
         String chName = chObj.optString("name", "");
         if (!chName.isEmpty()) channelNames.put(channelId, chName);
         String chAvatar = chObj.optString("avatar", "");
         channelAvatars.put(channelId, chAvatar);
-        JSONObject obj = jsonGet("/channelPosts/" + channelId);
-        List<String> ids = new ArrayList<>();
-        Iterator<String> it = obj.keys();
-        while (it.hasNext()) ids.add(it.next());
-        Collections.sort(ids, Collections.reverseOrder());
-        if (ids.size() > 30) ids = ids.subList(0, 30);
+        List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30);
         List<PostItem> out = new ArrayList<>();
-        for (String id : ids) {
-            JSONObject f = obj.getJSONObject(id);
+        for (Object[] d : docs) {
+            JSONObject f = (JSONObject) d[1];
             PostItem p = new PostItem();
-            p.id = id;
+            p.id = (String) d[0];
             p.authorId = f.optString("authorId", "");
             String name = chName;
             if (name.isEmpty()) name = f.optString("channelName", "");
             if (name.isEmpty()) name = f.optString("authorName", "");
-            p.authorName = name;
-            p.author = name;
-            p.authorTitle = name;
+            p.authorName = name; p.author = name; p.authorTitle = name;
             p.authorAvatar = chAvatar;
-            p.channelId = channelId;
-            p.channelName = name;
+            p.channelId = channelId; p.channelName = name;
             p.text = f.optString("text", "");
             p.images = parseImages(f);
             p.image = p.images.isEmpty() ? "" : p.images.get(0);
@@ -1291,13 +1115,12 @@ public class PikApi {
     }
 
     public static void deleteChannelPost(String channelId, String postId) throws Exception {
-        writeJson("PATCH", "/posts", new JSONObject().put(postId, JSONObject.NULL));
-        writeJson("PATCH", "/channelPosts/" + channelId, new JSONObject().put(postId, JSONObject.NULL));
+        fsDelete("channelPosts/" + channelId + "/posts/" + postId);
+        fsDelete("posts/" + postId);
     }
 
     // ===================== ВРЕМЯ И ДАТА =====================
 
-    // «11:20» сегодня, «Вчера, 22:41», «3 дек, 18:05», «3 дек 2024, 18:05» для прошлого года
     public static String formatStamp(long ts) {
         if (ts <= 0) return "";
         java.util.Calendar now = java.util.Calendar.getInstance();
@@ -1325,7 +1148,6 @@ public class PikApi {
         return compress(ctx, uri, maxDim, 82);
     }
 
-    // пара для постов/сообщений: [полное фото 720px, миниатюра 180px]
     public static String[] compressPost(Context ctx, Uri uri) {
         String full = compress(ctx, uri, 720, 75);
         String t = compress(ctx, uri, 180, 55);
@@ -1369,64 +1191,200 @@ public class PikApi {
         }
     }
 
-    // ===================== СЕТЬ И HELPERS =====================
+    // ===================== FIRESTORE СЕТЬ И КОНВЕРТЕРЫ =====================
 
-    private static String httpGet(String url) throws Exception {
-        Request req = new Request.Builder().url(url).get().build();
-        Response r = http.newCall(req).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(extractError(s));
-        return s;
+    // plain → значения Firestore
+    private static Object toFs(Object v) {
+        if (v == null || v == JSONObject.NULL) return new JSONObject().put("nullValue", JSONObject.NULL);
+        if (v instanceof String) return new JSONObject().put("stringValue", v);
+        if (v instanceof Boolean) return new JSONObject().put("booleanValue", v);
+        if (v instanceof Integer || v instanceof Long) return new JSONObject().put("integerValue", String.valueOf(v));
+        if (v instanceof Double || v instanceof Float) return new JSONObject().put("doubleValue", v);
+        if (v instanceof JSONObject) {
+            JSONObject m = (JSONObject) v;
+            JSONObject fields = new JSONObject();
+            java.util.Iterator<String> it = m.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                fields.put(k, toFs(m.opt(k)));
+            }
+            return new JSONObject().put("mapValue", new JSONObject().put("fields", fields));
+        }
+        if (v instanceof JSONArray) {
+            JSONArray a = (JSONArray) v;
+            JSONArray vals = new JSONArray();
+            for (int i = 0; i < a.length(); i++) vals.put(toFs(a.opt(i)));
+            return new JSONObject().put("arrayValue", new JSONObject().put("values", vals));
+        }
+        return new JSONObject().put("nullValue", JSONObject.NULL);
     }
 
-    private static void httpDelete(String path) throws Exception {
-        Request req = new Request.Builder().url(DB + path + ".json?auth=" + idToken).delete().build();
-        Response r = http.newCall(req).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(extractError(s));
+    // значения Firestore → plain
+    private static Object fromFs(Object fv) {
+        if (!(fv instanceof JSONObject)) return null;
+        JSONObject o = (JSONObject) fv;
+        if (o.has("stringValue")) return o.optString("stringValue");
+        if (o.has("booleanValue")) return o.optBoolean("booleanValue");
+        if (o.has("integerValue")) return Long.parseLong(o.optString("integerValue", "0"));
+        if (o.has("doubleValue")) return o.optDouble("doubleValue");
+        if (o.has("nullValue")) return null;
+        if (o.has("mapValue")) {
+            JSONObject inner = o.optJSONObject("mapValue");
+            JSONObject fields = inner == null ? null : inner.optJSONObject("fields");
+            return fieldsToPlain(fields == null ? new JSONObject() : fields);
+        }
+        if (o.has("arrayValue")) {
+            JSONObject inner = o.optJSONObject("arrayValue");
+            JSONArray vals = inner == null ? null : inner.optJSONArray("values");
+            JSONArray out = new JSONArray();
+            if (vals != null) for (int i = 0; i < vals.length(); i++) out.put(fromFs(vals.opt(i)));
+            return out;
+        }
+        return null;
     }
 
-    private static void writeRaw(String method, String path, String body) throws Exception {
-        Request.Builder b = new Request.Builder().url(DB + path + ".json?auth=" + idToken);
-        if (method.equals("PUT")) b.put(RequestBody.create(JSON, body));
-        else if (method.equals("PATCH")) b.patch(RequestBody.create(JSON, body));
-        else b.post(RequestBody.create(JSON, body));
-        Response r = http.newCall(b.build()).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(extractError(s));
+    private static JSONObject fieldsToPlain(JSONObject fields) {
+        JSONObject out = new JSONObject();
+        java.util.Iterator<String> it = fields.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            out.put(k, fromFs(fields.opt(k)));
+        }
+        return out;
     }
 
-    private static JSONObject jsonGet(String path) throws Exception {
-        return asObject(httpGet(DB + path + ".json?auth=" + idToken));
+    private static JSONObject plainToFields(JSONObject plain) {
+        JSONObject out = new JSONObject();
+        java.util.Iterator<String> it = plain.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            out.put(k, toFs(plain.opt(k)));
+        }
+        return out;
     }
 
-    private static JSONObject writeJson(String method, String path, JSONObject body) throws Exception {
-        Request.Builder b = new Request.Builder().url(DB + path + ".json?auth=" + idToken);
-        if (method.equals("PUT")) b.put(RequestBody.create(JSON, body.toString()));
-        else if (method.equals("PATCH")) b.patch(RequestBody.create(JSON, body.toString()));
-        else b.post(RequestBody.create(JSON, body.toString()));
-        Response r = http.newCall(b.build()).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(extractError(s));
-        return asObject(s);
+    private static Request.Builder req(String url) {
+        return new Request.Builder().url(url).header("Authorization", "Bearer " + idToken);
+    }
+
+    // GET документа → plain-поля; 404 → пустой объект
+    private static JSONObject fsGet(String path) throws Exception {
+        Request r = req(FS + "/" + path).get().build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        int code = resp.code();
+        if (code == 404) return new JSONObject();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        JSONObject fields = new JSONObject(s).optJSONObject("fields");
+        return fields == null ? new JSONObject() : fieldsToPlain(fields);
+    }
+
+    // set-merge: создаёт или дописывает документ
+    private static void fsSet(String path, JSONObject plain) throws Exception {
+        JSONObject body = new JSONObject().put("fields", plainToFields(plain));
+        Request r = req(FS + "/" + path).patch(RequestBody.create(JSON, body.toString())).build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+    }
+
+    // замена (или удаление при null) одного поля верхнего уровня
+    private static void fsPatchField(String path, String field, Object value) throws Exception {
+        JSONObject fields = new JSONObject();
+        fields.put(field, value == null ? JSONObject.NULL : toFs(value));
+        JSONObject body = new JSONObject().put("fields", fields);
+        String url = FS + "/" + path + "?updateMask.fieldPaths=" + field;
+        Request r = req(url).patch(RequestBody.create(JSON, body.toString())).build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+    }
+
+    // POST — создание документа с авто-ID; ответ содержит id
+    private static JSONObject fsPost(String collectionPath, JSONObject plain) throws Exception {
+        JSONObject body = new JSONObject().put("fields", plainToFields(plain));
+        Request r = req(FS + "/" + collectionPath).post(RequestBody.create(JSON, body.toString())).build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        String name = new JSONObject(s).optString("name", "");
+        int i = name.lastIndexOf('/');
+        return new JSONObject().put("id", i >= 0 ? name.substring(i + 1) : "");
+    }
+
+    private static void fsDelete(String path) throws Exception {
+        Request r = req(FS + "/" + path).delete().build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful() && resp.code() != 404) throw new ApiError(extractError(s));
+    }
+
+    // список документов коллекции: [id, plainFields]
+    private static List<Object[]> fsList(String collectionPath) throws Exception {
+        Request r = req(FS + "/" + collectionPath + "?pageSize=200").get().build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        List<Object[]> out = new ArrayList<>();
+        JSONArray arr = new JSONObject(s).optJSONArray("documents");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject doc = arr.getJSONObject(i);
+                String name = doc.optString("name", "");
+                String id = name.substring(name.lastIndexOf('/') + 1);
+                JSONObject fields = doc.optJSONObject("fields");
+                out.add(new Object[]{ id, fields == null ? new JSONObject() : fieldsToPlain(fields) });
+            }
+        }
+        return out;
+    }
+
+    // запрос с сортировкой; parentPath пустой для корневых коллекций
+    private static List<Object[]> fsQueryOrdered(String parentPath, String collectionId, String orderByField, boolean desc, int limit) throws Exception {
+        return fsQuery(parentPath, collectionId, null, orderByField, desc ? "DESCENDING" : "ASCENDING", limit);
+    }
+
+    private static List<Object[]> fsQuery(String parentPath, String collectionId, JSONObject where, String orderByField, String direction, int limit) throws Exception {
+        JSONObject q = new JSONObject()
+                .put("from", new JSONArray().put(new JSONObject().put("collectionId", collectionId)));
+        if (where != null && where.length() > 0) q.put("where", where);
+        if (orderByField != null) {
+            q.put("orderBy", new JSONArray().put(new JSONObject()
+                    .put("field", new JSONObject().put("fieldPath", orderByField))
+                    .put("direction", direction)));
+        }
+        if (limit > 0) q.put("limit", limit);
+        String url = FS + (parentPath.isEmpty() ? "" : "/" + parentPath) + ":runQuery";
+        JSONObject body = new JSONObject().put("structuredQuery", q);
+        Request r = req(url).post(RequestBody.create(JSON, body.toString())).build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        List<Object[]> out = new ArrayList<>();
+        JSONArray arr = new JSONArray(s);
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null || !item.has("document")) continue;
+            JSONObject doc = item.getJSONObject("document");
+            String name = doc.optString("name", "");
+            String id = name.substring(name.lastIndexOf('/') + 1);
+            JSONObject fields = doc.optJSONObject("fields");
+            out.add(new Object[]{ id, fields == null ? new JSONObject() : fieldsToPlain(fields) });
+        }
+        return out;
     }
 
     private static JSONObject postAuth(String url, JSONObject body) throws Exception {
-        Request req = new Request.Builder().url(url).post(RequestBody.create(JSON, body.toString())).build();
-        Response r = http.newCall(req).execute();
-        String s = r.body() == null ? "" : r.body().string();
-        if (!r.isSuccessful()) throw new ApiError(extractError(s));
-        return new JSONObject(s);
-    }
-
-    private static JSONObject asObject(String s) throws Exception {
-        if (s == null || s.isEmpty() || s.equals("null")) return new JSONObject();
+        Request r = new Request.Builder().url(url).post(RequestBody.create(JSON, body.toString())).build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
         return new JSONObject(s);
     }
 
     private static String extractError(String s) {
         try {
-            String e = new JSONObject(s).optString("error", "");
+            String e = new JSONObject(s).optJSONObject("error").optString("message", "");
             if (e.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
             if (e.contains("EMAIL_NOT_FOUND") || e.contains("INVALID_LOGIN_CREDENTIALS") || e.contains("INVALID_PASSWORD")) return "Неверный ник или пароль";
             if (e.contains("PERMISSION_DENIED")) return "Доступ запрещён";
