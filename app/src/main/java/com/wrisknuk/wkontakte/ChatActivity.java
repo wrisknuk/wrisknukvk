@@ -337,32 +337,37 @@ public class ChatActivity extends AppCompatActivity {
         loadPacksIfNeeded();
         List<String> items = new ArrayList<>();
         final List<Integer> ownIdx = new ArrayList<>();
-        int createAt = -1, deleteAt = -1, toggleAt = -1;
         for (int i = 0; i < stickerPacks.size(); i++) {
             PikApi.StickerPackItem p = stickerPacks.get(i);
             String mark = (viewingPublicIdx < 0 && currentPackIdx == i) ? "▸ " : "  ";
             items.add(mark + p.name + " (" + p.stickers.size() + ")" + (p.isPublic ? " 🌐" : ""));
             ownIdx.add(i);
         }
-        createAt = items.size();
+        // индексы служебных пунктов считаем заранее и делаем final — лямбда их читает
+        final int createAt = items.size();
         items.add("＋ Создать новый пак");
+        final int deleteAt;
+        final int toggleAt;
         if (viewingPublicIdx < 0 && currentPackIdx >= 0) {
             deleteAt = items.size();
             items.add("🗑 Удалить выбранный пак");
             PikApi.StickerPackItem cur = stickerPacks.get(currentPackIdx);
             toggleAt = items.size();
             items.add(cur.isPublic ? "🔒 Убрать из общих" : "🌐 Сделать пак общим");
+        } else {
+            deleteAt = -1;
+            toggleAt = -1;
         }
+        final int publicAt = items.size();
         items.add("🌐 Смотреть общие паки");
 
         new AlertDialog.Builder(this)
                 .setTitle("Паки стикеров")
                 .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
                     if (which == createAt) { createPackDialog(); return; }
-                    if (deleteAt >= 0 && which == deleteAt) { confirmDeletePack(); return; }
-                    if (toggleAt >= 0 && which == toggleAt) { togglePackPublic(); return; }
-                    String what = items.get(which);
-                    if ("🌐 Смотреть общие паки".equals(what)) { showPublicMenu(); return; }
+                    if (which == deleteAt) { confirmDeletePack(); return; }
+                    if (which == toggleAt) { togglePackPublic(); return; }
+                    if (which == publicAt) { showPublicMenu(); return; }
                     // иначе — выбор своего пака
                     if (which < ownIdx.size()) {
                         currentPackIdx = ownIdx.get(which);
