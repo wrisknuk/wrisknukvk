@@ -2,6 +2,7 @@ package com.wrisknuk.wkontakte;
 
 import android.Manifest;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -58,18 +59,16 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_STORY_VIDEO = 404;
     private static final int REQ_MIC = 301;
     private static final int MAX_PHOTOS = 6;
-    private static final long MAX_AUDIO_BYTES = 6L * 1024 * 1024; // 6 МБ
-    // видео ограничено 7 МБ: base64 раздувает файл в 4/3 раза (~9,3 МБ),
-    // а Firebase Realtime Database не принимает строку больше 10 МБ
-    private static final long MAX_VIDEO_BYTES = 7L * 1024 * 1024;
-    private static final long MAX_STORY_VIDEO_MS = 7000 + 200; // 7 секунд (+допуск на метаданные)
+    private static final long MAX_AUDIO_BYTES = 5L * 1024 * 1024;
+    private static final long MAX_VIDEO_BYTES = 5L * 1024 * 1024;
+    private static final int CHUNK_THRESHOLD = 600000;
+    private static final long MAX_STORY_VIDEO_MS = 7000 + 200;
     private static final String[] REACTIONS = {"👍", "❤️", "🔥", "😂", "😮"};
 
     private DrawerLayout drawer;
     private TextView tvTopTitle, tvDrawerName, tvDrawerUser, tvWallPhotoState, tvChannelPhotoState;
     private TextView tvOtherName, tvOtherUser, tvOtherStatus;
     private ImageView ivDrawerAvatar, ivProfileAvatar, ivOtherAvatar;
-    // viewAbout — это ScrollView из разметки, поэтому тип ViewGroup: у View нет addView/removeAllViews
     private ViewGroup viewAbout;
     private View viewProfile, viewMessages, viewRecs, viewChannels, viewUserProfile;
     private List<PikApi.ChatItem> chats = new ArrayList<>();
@@ -78,7 +77,7 @@ public class MainActivity extends AppCompatActivity {
     private EditText etSearchUser, etStatus, etWallPost;
     private String lastViewedUid = null;
 
-    // вложения публикации (общие для стены и каналов)
+    // Вложения публикации
     private final List<String> pendingImages = new ArrayList<>();
     private String pendingVoice = null;
     private String pendingAudio = null;
@@ -259,11 +258,10 @@ public class MainActivity extends AppCompatActivity {
 
     // ===================== РАЗДЕЛ «О НАС» =====================
 
-    // собирается кодом один раз: логотип, титры, версия — как на макете.
-    // Текст правится прямо здесь, в этих строках.
+    // собирается кодом один раз: логотип, титры, версия. Текст правится здесь.
     private void buildAboutView() {
         if (viewAbout == null) return;
-        viewAbout.removeAllViews(); // убираем старый «просто текст» из разметки
+        viewAbout.removeAllViews();
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -297,7 +295,6 @@ public class MainActivity extends AppCompatActivity {
         box.addView(aboutLine("Версия: 2.0", 18, 0xFF222222, 24));
     }
 
-    // строка «О нас»: по центру, заданный размер, отступ сверху
     private TextView aboutLine(String text, int sizeSp, int color, int topMarginDp) {
         TextView tv = new TextView(this);
         tv.setText(text);
@@ -313,7 +310,6 @@ public class MainActivity extends AppCompatActivity {
 
     // ===================== ИСТОРИИ =====================
 
-    // строка кружков как header ListView новостей — XML не трогаем
     private void buildStoriesHeader() {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
@@ -363,7 +359,6 @@ public class MainActivity extends AppCompatActivity {
         int sz = (int) (64 * den);
         storiesRow.removeAllViews();
 
-        // первый кружок — «+ История»
         ImageView ivPlus = new ImageView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
         lp.setMargins(0, 0, (int) (20 * den), 0);
@@ -451,7 +446,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // публикация фото-истории: пережимаем до 720px
     private void handleStoryPhoto(final Uri uri) {
         new Thread(() -> {
             try {
@@ -468,11 +462,10 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    // публикация видео-истории: строго до 7 секунд и до 7 МБ, миниатюра — первый кадр
+    // публикация видео-истории: строго до 7 секунд и до 700 КБ (один документ Firestore)
     private void handleStoryVideo(final Uri uri) {
         new Thread(() -> {
             try {
-                // проверка длительности по метаданным
                 MediaMetadataRetriever mmr = new MediaMetadataRetriever();
                 mmr.setDataSource(this, uri);
                 String durS = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
@@ -487,7 +480,6 @@ public class MainActivity extends AppCompatActivity {
                 try { frame = mmr.getFrameAtTime(0); } catch (Exception ignored) {}
                 mmr.release();
 
-                // проверка размера по частям, без загрузки всего в память дважды
                 InputStream in = getContentResolver().openInputStream(uri);
                 if (in == null) return;
                 ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -497,12 +489,12 @@ public class MainActivity extends AppCompatActivity {
                 boolean tooBig = false;
                 while ((n = in.read(buf)) > 0) {
                     total += n;
-                    if (total > MAX_VIDEO_BYTES) { tooBig = true; break; }
+                    if (total > 700L * 1024) { tooBig = true; break; }
                     bos.write(buf, 0, n);
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — история не подойдёт", Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 700 КБ — история не подойдёт", Toast.LENGTH_SHORT).show());
                     return;
                 }
                 String thumb = "";
@@ -661,7 +653,6 @@ public class MainActivity extends AppCompatActivity {
         return t.getMessage() == null ? "Ошибка" : t.getMessage();
     }
 
-    // Полный текст ошибки в диалоге: тост исчезает и обрезается, диалог стоит на месте.
     private void showErrorBox(String where, Throwable e) {
         Throwable t = e;
         while (t.getCause() != null) t = t.getCause();
@@ -937,7 +928,7 @@ public class MainActivity extends AppCompatActivity {
         return "";
     }
 
-    // один GET на scope (канал или автора) для реакций + один для голосов, вместо запроса на каждый пост
+    // один GET на scope (канал или автора) для реакций + один для голосов
     private void enrichPosts(List<PikApi.PostItem> posts) {
         java.util.Map<String, java.util.Map<String, PikApi.ReactionInfo>> reactsByScope = new java.util.HashMap<>();
         java.util.Map<String, java.util.Map<String, java.util.Map<Integer, Integer>>> votesByScope = new java.util.HashMap<>();
@@ -978,7 +969,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // перезагрузить тот список, где пользователь сейчас
     private void reloadCurrentList() {
         if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
         else if ("recs".equals(currentSection)) { loadRecs(); loadStories(); }
@@ -1146,7 +1136,7 @@ public class MainActivity extends AppCompatActivity {
     private void pickVideo() {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("video/*");
-        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 7 МБ)"), REQ_VIDEO);
+        startActivityForResult(Intent.createChooser(intent, "Выберите видео (до 5 МБ)"), REQ_VIDEO);
     }
 
     private String displayName(Uri uri) {
@@ -1196,8 +1186,8 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("Прикрепить")
                 .setItems(new CharSequence[]{
                         "Фото (до " + MAX_PHOTOS + ")",
-                        "Аудио (до 6 МБ)",
-                        "Видео (до 7 МБ)",
+                        "Аудио (до 5 МБ)",
+                        "Видео (до 5 МБ)",
                         "Голосовое сообщение",
                         "Опрос"
                 }, (d, which) -> {
@@ -1206,7 +1196,7 @@ public class MainActivity extends AppCompatActivity {
                     } else if (which == 1) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("audio/*");
-                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 6 МБ)"), REQ_CHANNEL_AUDIO);
+                        startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 5 МБ)"), REQ_CHANNEL_AUDIO);
                     } else if (which == 2) {
                         pickVideo();
                     } else if (which == 3) {
@@ -1400,35 +1390,37 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    // воспроизведение: скачивание чанков — сетевая работа, обязана идти в фоне
     private void playMedia(String msgId, String b64, String name) {
-        try {
-            stopPlayback();
-            byte[] d = Base64.decode(b64, Base64.DEFAULT);
-            String ext = ".mp3";
-            if (name != null && name.contains(".")) {
-                ext = name.substring(name.lastIndexOf('.'));
-                if (ext.length() > 8) ext = ".mp3";
+        stopPlayback();
+        new Thread(() -> {
+            try {
+                final String data = PikApi.resolveMedia(b64);
+                byte[] d = Base64.decode(data, Base64.DEFAULT);
+                String ext = ".mp3";
+                if (name != null && name.contains(".")) {
+                    ext = name.substring(name.lastIndexOf('.'));
+                    if (ext.length() > 8) ext = ".mp3";
+                }
+                final File f = new File(getCacheDir(), "play_" + msgId + ext);
+                FileOutputStream fo = new FileOutputStream(f);
+                fo.write(d);
+                fo.close();
+                final MediaPlayer mp = new MediaPlayer();
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                runOnUiThread(() -> { player = mp; playingId = msgId; });
+                mp.setDataSource(f.getAbsolutePath());
+                mp.setOnPreparedListener(p -> p.start());
+                mp.setOnCompletionListener(p -> {
+                    playingId = "";
+                    p.release();
+                    if (player == p) player = null;
+                });
+                mp.prepareAsync();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
-            final File f = new File(getCacheDir(), "play_" + msgId + ext);
-            FileOutputStream fo = new FileOutputStream(f);
-            fo.write(d);
-            fo.close();
-            final MediaPlayer mp = new MediaPlayer();
-            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            player = mp;
-            playingId = msgId;
-            // prepareAsync вместо prepare — UI не замирает на больших файлах
-            mp.setDataSource(f.getAbsolutePath());
-            mp.setOnPreparedListener(p -> p.start());
-            mp.setOnCompletionListener(p -> {
-                playingId = "";
-                p.release();
-                if (player == p) player = null;
-            });
-            mp.prepareAsync();
-        } catch (Exception e) {
-            Toast.makeText(this, "Ошибка воспроизведения: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        }).start();
     }
 
     private void stopPlayback() {
@@ -1526,10 +1518,21 @@ public class MainActivity extends AppCompatActivity {
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 6 МБ — уменьшите или обрежьте файл", Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Аудио больше 5 МБ — выберите файл поменьше или обрежьте", Toast.LENGTH_LONG).show());
                     return;
                 }
-                pendingAudio = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                runOnUiThread(() -> {
+                    tvWallPhotoState.setText("Загружаем аудио…");
+                    tvWallPhotoState.setVisibility(View.VISIBLE);
+                    tvChannelPhotoState.setText("Загружаем аудио…");
+                    tvChannelPhotoState.setVisibility(View.VISIBLE);
+                });
+                if (b64.length() > CHUNK_THRESHOLD) {
+                    pendingAudio = "chunk:" + PikApi.uploadFile(b64);
+                } else {
+                    pendingAudio = b64;
+                }
                 pendingAudioName = displayName(uri);
                 runOnUiThread(() -> updateAttachHint());
             } catch (Exception e) {
@@ -1538,8 +1541,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    // видео: читаем по частям с проверкой лимита, base64 — через нативный код,
-    // миниатюру берём первым кадром и пережимаем до 360px
+    // видео: читаем по частям, большие файлы уходят чанками, миниатюра — первый кадр
     private void handleVideoPick(final Uri uri) {
         new Thread(() -> {
             try {
@@ -1557,7 +1559,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 7 МБ — выберите покороче или обрежьте", Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Видео больше 5 МБ — выберите короткий ролик или обрежьте", Toast.LENGTH_LONG).show());
                     return;
                 }
                 String thumb = "";
@@ -1578,7 +1580,18 @@ public class MainActivity extends AppCompatActivity {
                     }
                 } catch (Exception ignored) {}
                 final String th = thumb;
-                pendingVideo = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                runOnUiThread(() -> {
+                    tvWallPhotoState.setText("Загружаем видео…");
+                    tvWallPhotoState.setVisibility(View.VISIBLE);
+                    tvChannelPhotoState.setText("Загружаем видео…");
+                    tvChannelPhotoState.setVisibility(View.VISIBLE);
+                });
+                if (b64.length() > CHUNK_THRESHOLD) {
+                    pendingVideo = "chunk:" + PikApi.uploadFile(b64);
+                } else {
+                    pendingVideo = b64;
+                }
                 pendingVideoName = displayName(uri);
                 pendingVideoThumb = th;
                 runOnUiThread(() -> updateAttachHint());
@@ -1654,6 +1667,8 @@ public class MainActivity extends AppCompatActivity {
                         try {
                             if (p.isChannel) PikApi.deleteChannelPost(p.channelId, p.id);
                             else PikApi.deleteWallPost(p.id);
+                            PikApi.deleteFile(p.video);
+                            PikApi.deleteFile(p.audio);
                             runOnUiThread(() -> reloadCurrentList());
                         } catch (Exception e) {
                             runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -1702,14 +1717,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ===================== ПРОСМОТР ВИДЕО =====================
 
-    // видео декодируется во временный файл кеша и играет через VideoView;
-    // в память целиком оно не грузится, файл кеша система чистит сама
+    // чанки скачиваются в фоне через resolveMedia, файл кеша система чистит сама
     private void playVideoDialog(final PikApi.PostItem p) {
         if (p.video == null || p.video.isEmpty()) return;
         Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
-                byte[] d = Base64.decode(p.video, Base64.DEFAULT);
+                String data = PikApi.resolveMedia(p.video);
+                byte[] d = Base64.decode(data, Base64.DEFAULT);
                 final File f = new File(getCacheDir(), "vid_" + p.id + ".mp4");
                 FileOutputStream fo = new FileOutputStream(f);
                 fo.write(d);
@@ -1722,7 +1737,7 @@ public class MainActivity extends AppCompatActivity {
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle(p.videoName == null || p.videoName.isEmpty() ? "Видео" : p.videoName)
                             .setView(vv)
-                            .setPositiveButton("Закрыт", (d2, w2) -> {
+                            .setPositiveButton("Закрыть", (d2, w2) -> {
                                 vv.stopPlayback();
                                 f.delete();
                             })
@@ -1776,7 +1791,6 @@ public class MainActivity extends AppCompatActivity {
             authorRow.addView(tvAuthor);
             card.addView(authorRow);
 
-            // время и дата поста
             TextView tvTime = new TextView(MainActivity.this);
             tvTime.setText(PikApi.formatStamp(p.createdAt));
             tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
@@ -1813,7 +1827,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
 
-            // голос
             if (p.voice != null && !p.voice.isEmpty()) {
                 Button btnVoice = new Button(MainActivity.this);
                 btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
@@ -1838,7 +1851,6 @@ public class MainActivity extends AppCompatActivity {
                 card.addView(btnAudio);
             }
 
-            // опрос
             if (p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null) {
                 TextView tvQ = new TextView(MainActivity.this);
                 tvQ.setText("📊 " + p.pollQuestion);
@@ -1885,19 +1897,16 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
 
-            // текст
             if (p.text != null && !p.text.isEmpty()) {
                 TextView tvText = new TextView(MainActivity.this);
                 tvText.setText(p.text);
                 tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
-                // ссылки подсвечиваются и открываются браузером по умолчанию
                 Linkify.addLinks(tvText, Linkify.WEB_URLS);
                 tvText.setMovementMethod(LinkMovementMethod.getInstance());
                 tvText.setLinkTextColor(0xFF2A5885);
                 card.addView(tvText);
             }
 
-            // реакции: в каналах и на стенах
             LinearLayout reactRow = new LinearLayout(MainActivity.this);
             reactRow.setOrientation(LinearLayout.HORIZONTAL);
             for (final String em : REACTIONS) {
@@ -1918,7 +1927,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // тап по автору поста: канальный пост ведёт в канал, обычный — в профиль автора
     private void openAuthorOrChannel(final PikApi.PostItem p) {
         if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
             openChannel(p.channelId, p.channelName);
