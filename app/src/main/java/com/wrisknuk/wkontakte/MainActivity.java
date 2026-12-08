@@ -304,7 +304,7 @@ public class MainActivity extends AppCompatActivity {
 
         box.addView(aboutLine("Тестеры: Wrisknuk, Гусеница Фёдор", 16, 0xFF222222, 48));
 
-        box.addView(aboutLine("Бета 1", 18, 0xFF222222, 24));
+        box.addView(aboutLine("Версия: 3.0", 18, 0xFF222222, 24));
     }
 
     private TextView aboutLine(String text, int sizeSp, int color, int topMarginDp) {
