@@ -49,7 +49,7 @@ public class PikApi {
         public ApiError(String m) { super(m); }
     }
 
-    // ==== Модели — без изменений ====
+    // ==== Модели ====
     public static class ChatItem {
         public String id = ""; public String title = ""; public String avatar = "";
         public String lastText = ""; public String lastSender = ""; public long updatedAt = 0;
@@ -416,19 +416,22 @@ public class PikApi {
         return out;
     }
 
-    // afterKey — это createdAt последнего известного сообщения (в миллисекундах, строкой)
     public static List<MsgItem> loadNewMessages(String chatId, String afterKey) throws Exception {
         long after = 0;
         try { after = Long.parseLong(afterKey == null ? "" : afterKey.trim()); } catch (Exception ignored) {}
         if (after <= 0) return loadMessages(chatId);
-        JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
-                .put("field", new JSONObject().put("fieldPath", "createdAt"))
-                .put("op", "GREATER_THAN")
-                .put("value", toFs(after)));
-        List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", 100);
-        List<MsgItem> out = new ArrayList<>();
-        for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
-        return out;
+        try {
+            JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                    .put("field", new JSONObject().put("fieldPath", "createdAt"))
+                    .put("op", "GREATER_THAN")
+                    .put("value", toFs(after)));
+            List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", 100);
+            List<MsgItem> out = new ArrayList<>();
+            for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
+            return out;
+        } catch (Exception e) {
+            return loadMessages(chatId);
+        }
     }
 
     private static String otherUidOf(String chatId) {
@@ -541,7 +544,7 @@ public class PikApi {
         if (err[1] != null) throw err[1];
         if (err[2] != null) throw err[2];
         if (err[3] != null) throw err[3];
-        return resp[0] == null ? "" : (String) resp[0].optString("id", "");
+        return resp[0] == null ? "" : resp[0].optString("id", "");
     }
 
     public static void deleteMessage(String chatId, String msgId) throws Exception {
@@ -615,7 +618,11 @@ public class PikApi {
         for (Object[] d : docs) {
             JSONObject f = (JSONObject) d[1];
             String msgId = f.optString("msgId", "");
-            if (msgId.isEmpty()) msgId = ((String) d[0]).substring(scopeId.length() + 2);
+            if (msgId.isEmpty()) {
+                String did = (String) d[0];
+                if (did.startsWith(scopeId + "__")) msgId = did.substring(scopeId.length() + 2);
+            }
+            if (msgId.isEmpty()) continue;
             JSONObject votes = f.optJSONObject("votes");
             Map<Integer, Integer> counts = new HashMap<>();
             if (votes != null) {
@@ -677,9 +684,15 @@ public class PikApi {
         int my = -1;
         try { my = loadMyPollVote(scopeId, msgId); } catch (Exception ignored) {}
         if (my == optIdx) return;
+        JSONObject votes = new JSONObject();
+        try {
+            JSONObject f = fsGet("pollVotes/" + pollDocId(scopeId, msgId));
+            JSONObject v = f.optJSONObject("votes");
+            if (v != null) votes = v;
+        } catch (Exception ignored) {}
+        votes.put(myUid, (long) optIdx);
         fsSet("pollVotes/" + pollDocId(scopeId, msgId), new JSONObject()
-                .put("scopeId", scopeId).put("msgId", msgId)
-                .put("votes", new JSONObject().put(myUid, (long) optIdx)));
+                .put("scopeId", scopeId).put("msgId", msgId).put("votes", votes));
     }
 
     // ===================== РЕАКЦИИ =====================
@@ -718,8 +731,7 @@ public class PikApi {
 
     public static ReactionInfo loadReactions(String scopeId, String postId) throws Exception {
         JSONObject f = fsGet("reactions/" + reactDocId(scopeId, postId));
-        ReactionInfo r = parseReactionDoc(f);
-        return r;
+        return parseReactionDoc(f);
     }
 
     public static void toggleReaction(String scopeId, String postId, String emoji) throws Exception {
@@ -740,7 +752,9 @@ public class PikApi {
                 bucket.remove(myUid);
                 if (bucket.length() == 0) emojiMap.remove(emoji); else emojiMap.put(emoji, bucket);
             }
-            fsPatchField(docPath, "emoji", emojiMap.length() == 0 ? null : emojiMap);
+            fsSet(docPath, new JSONObject()
+                    .put("scopeId", scopeId).put("postId", postId)
+                    .put("emoji", emojiMap.length() == 0 ? new JSONObject() : emojiMap));
         } else {
             if (!mine.isEmpty()) {
                 JSONObject prev = emojiMap.optJSONObject(mine);
@@ -805,7 +819,16 @@ public class PikApi {
         }
         JSONObject resp = fsPost("posts", fields);
         String id = resp.optString("id", "");
-        if (!id.isEmpty()) fsSet("userPosts/" + myUid, new JSONObject().put(id, true));
+        if (!id.isEmpty()) {
+            JSONObject idx = new JSONObject();
+            try {
+                JSONObject prev = fsGet("userPosts/" + myUid);
+                java.util.Iterator<String> it = prev.keys();
+                while (it.hasNext()) { String k = it.next(); idx.put(k, prev.opt(k)); }
+            } catch (Exception ignored) {}
+            idx.put(id, true);
+            fsSet("userPosts/" + myUid, idx);
+        }
     }
 
     public static List<PostItem> loadMyWall() throws Exception { return loadUserWall(myUid); }
@@ -815,6 +838,7 @@ public class PikApi {
         List<String> ids = new ArrayList<>();
         java.util.Iterator<String> it = idx.keys();
         while (it.hasNext()) ids.add(it.next());
+        Collections.sort(ids, Collections.reverseOrder());
         if (ids.size() > 50) ids = ids.subList(0, 50);
 
         final Map<String, JSONObject> raw = new HashMap<>();
@@ -842,7 +866,13 @@ public class PikApi {
 
     public static void deleteWallPost(String postId) throws Exception {
         fsDelete("posts/" + postId);
-        fsPatchField("userPosts/" + myUid, postId, null);
+        try {
+            JSONObject idx = fsGet("userPosts/" + myUid);
+            if (idx.has(postId)) {
+                idx.remove(postId);
+                fsSet("userPosts/" + myUid, idx);
+            }
+        } catch (Exception ignored) {}
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
@@ -901,7 +931,16 @@ public class PikApi {
                 .put("name", name).put("about", about == null ? "" : about)
                 .put("adminId", myUid).put("createdAt", now));
         String id = resp.optString("id", "");
-        if (!id.isEmpty()) fsSet("userChannels/" + myUid, new JSONObject().put(id, true));
+        if (!id.isEmpty()) {
+            JSONObject idx = new JSONObject();
+            try {
+                JSONObject prev = fsGet("userChannels/" + myUid);
+                java.util.Iterator<String> it = prev.keys();
+                while (it.hasNext()) { String k = it.next(); idx.put(k, prev.opt(k)); }
+            } catch (Exception ignored) {}
+            idx.put(id, true);
+            fsSet("userChannels/" + myUid, idx);
+        }
         return id;
     }
 
@@ -936,7 +975,7 @@ public class PikApi {
         JSONObject subs = f.optJSONObject("subscribers");
         if (subs == null) subs = new JSONObject();
         subs.put(myUid, true);
-        fsPatchField("channels/" + channelId, "subscribers", subs);
+        fsSet("channels/" + channelId, new JSONObject().put("subscribers", subs));
     }
 
     public static void unsubscribeChannel(String channelId) throws Exception {
@@ -944,7 +983,7 @@ public class PikApi {
         JSONObject subs = f.optJSONObject("subscribers");
         if (subs == null) subs = new JSONObject();
         subs.remove(myUid);
-        fsPatchField("channels/" + channelId, "subscribers", subs.length() == 0 ? null : subs);
+        fsSet("channels/" + channelId, new JSONObject().put("subscribers", subs));
     }
 
     // ===================== НИКИ И НАСТРОЙКИ КАНАЛОВ =====================
@@ -979,7 +1018,7 @@ public class PikApi {
         if (name != null && !name.isEmpty()) upd.put("name", name);
         if (about != null) upd.put("about", about);
         if (upd.length() > 0) fsSet("channels/" + channelId, upd);
-        channelNames.put(channelId, name == null ? "" : name);
+        if (name != null && !name.isEmpty()) channelNames.put(channelId, name);
     }
 
     public static void updateChannelHandle(String channelId, String handle) throws Exception {
@@ -1116,7 +1155,7 @@ public class PikApi {
 
     public static void deleteChannelPost(String channelId, String postId) throws Exception {
         fsDelete("channelPosts/" + channelId + "/posts/" + postId);
-        fsDelete("posts/" + postId);
+        try { fsDelete("posts/" + postId); } catch (Exception ignored) {}
     }
 
     // ===================== ВРЕМЯ И ДАТА =====================
@@ -1193,7 +1232,6 @@ public class PikApi {
 
     // ===================== FIRESTORE СЕТЬ И КОНВЕРТЕРЫ =====================
 
-    // plain → значения Firestore
     private static Object toFs(Object v) throws Exception {
         if (v == null || v == JSONObject.NULL) return new JSONObject().put("nullValue", JSONObject.NULL);
         if (v instanceof String) return new JSONObject().put("stringValue", v);
@@ -1219,7 +1257,6 @@ public class PikApi {
         return new JSONObject().put("nullValue", JSONObject.NULL);
     }
 
-    // значения Firestore → plain
     private static Object fromFs(Object fv) throws Exception {
         if (!(fv instanceof JSONObject)) return null;
         JSONObject o = (JSONObject) fv;
@@ -1267,19 +1304,16 @@ public class PikApi {
         return new Request.Builder().url(url).header("Authorization", "Bearer " + idToken);
     }
 
-    // GET документа → plain-поля; 404 → пустой объект
     private static JSONObject fsGet(String path) throws Exception {
         Request r = req(FS + "/" + path).get().build();
         Response resp = http.newCall(r).execute();
         String s = resp.body() == null ? "" : resp.body().string();
-        int code = resp.code();
-        if (code == 404) return new JSONObject();
+        if (resp.code() == 404) return new JSONObject();
         if (!resp.isSuccessful()) throw new ApiError(extractError(s));
         JSONObject fields = new JSONObject(s).optJSONObject("fields");
         return fields == null ? new JSONObject() : fieldsToPlain(fields);
     }
 
-    // set-merge: создаёт или дописывает документ
     private static void fsSet(String path, JSONObject plain) throws Exception {
         JSONObject body = new JSONObject().put("fields", plainToFields(plain));
         Request r = req(FS + "/" + path).patch(RequestBody.create(JSON, body.toString())).build();
@@ -1288,19 +1322,6 @@ public class PikApi {
         if (!resp.isSuccessful()) throw new ApiError(extractError(s));
     }
 
-    // замена (или удаление при null) одного поля верхнего уровня
-    private static void fsPatchField(String path, String field, Object value) throws Exception {
-        JSONObject fields = new JSONObject();
-        fields.put(field, value == null ? JSONObject.NULL : toFs(value));
-        JSONObject body = new JSONObject().put("fields", fields);
-        String url = FS + "/" + path + "?updateMask.fieldPaths=" + field;
-        Request r = req(url).patch(RequestBody.create(JSON, body.toString())).build();
-        Response resp = http.newCall(r).execute();
-        String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
-    }
-
-    // POST — создание документа с авто-ID; ответ содержит id
     private static JSONObject fsPost(String collectionPath, JSONObject plain) throws Exception {
         JSONObject body = new JSONObject().put("fields", plainToFields(plain));
         Request r = req(FS + "/" + collectionPath).post(RequestBody.create(JSON, body.toString())).build();
@@ -1319,7 +1340,6 @@ public class PikApi {
         if (!resp.isSuccessful() && resp.code() != 404) throw new ApiError(extractError(s));
     }
 
-    // список документов коллекции: [id, plainFields]
     private static List<Object[]> fsList(String collectionPath) throws Exception {
         Request r = req(FS + "/" + collectionPath + "?pageSize=200").get().build();
         Response resp = http.newCall(r).execute();
@@ -1339,7 +1359,6 @@ public class PikApi {
         return out;
     }
 
-    // запрос с сортировкой; parentPath пустой для корневых коллекций
     private static List<Object[]> fsQueryOrdered(String parentPath, String collectionId, String orderByField, boolean desc, int limit) throws Exception {
         return fsQuery(parentPath, collectionId, null, orderByField, desc ? "DESCENDING" : "ASCENDING", limit);
     }
@@ -1384,15 +1403,18 @@ public class PikApi {
 
     private static String extractError(String s) {
         try {
-            String e = new JSONObject(s).optJSONObject("error").optString("message", "");
-            if (e.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
-            if (e.contains("EMAIL_NOT_FOUND") || e.contains("INVALID_LOGIN_CREDENTIALS") || e.contains("INVALID_PASSWORD")) return "Неверный ник или пароль";
-            if (e.contains("PERMISSION_DENIED")) return "Доступ запрещён";
-            if (e.contains("WEAK_PASSWORD")) return "Пароль слишком короткий (минимум 6 символов)";
-            if (e.isEmpty()) return "Ошибка сети";
-            return e;
+            JSONObject root = new JSONObject(s);
+            JSONObject e = root.optJSONObject("error");
+            String m = e == null ? "" : e.optString("message", "");
+            if (m.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
+            if (m.contains("EMAIL_NOT_FOUND") || m.contains("INVALID_LOGIN_CREDENTIALS") || m.contains("INVALID_PASSWORD")) return "Неверный ник или пароль";
+            if (m.contains("PERMISSION_DENIED") || m.contains("insufficient permissions") || m.contains("Missing or insufficient")) return "Доступ запрещён — правила Firestore";
+            if (m.contains("index")) return "Нужен индекс: " + m;
+            if (m.contains("WEAK_PASSWORD")) return "Пароль слишком короткий (минимум 6 символов)";
+            if (m.isEmpty()) return "Ошибка сети";
+            return m;
         } catch (Exception ex) {
-            return "Ошибка сети";
+            return (s == null || s.isEmpty()) ? "Ошибка сети" : "Ответ сервера: " + s.substring(0, Math.min(s.length(), 200));
         }
     }
 }
