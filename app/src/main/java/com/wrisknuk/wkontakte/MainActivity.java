@@ -297,7 +297,7 @@ public class MainActivity extends AppCompatActivity {
         ivLogo.setLayoutParams(lp);
         box.addView(ivLogo);
 
-        box.addView(aboutLine("WkoNtakt.", 19, WkTheme.text(), 4));
+        box.addView(aboutLine("WkoNtakt", 19, WkTheme.text(), 4));
         box.addView(aboutLine("Wrisknuk Corporations", 18, WkTheme.text(), 4));
         box.addView(aboutLine("2026 г.", 18, WkTheme.text(), 24));
 
