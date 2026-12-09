@@ -204,6 +204,9 @@ public class ChatActivity extends AppCompatActivity {
         applyChatTheme();
     }
 
+    // ===================== ТЕМА =====================
+
+    // маленький помощник: красим элемент, если он есть; поломка одного не рушит остальные
     private void paint(View v, int bg, Integer fg) {
         if (v == null) return;
         try { v.setBackgroundColor(bg); } catch (Exception ignored) {}
@@ -213,7 +216,7 @@ public class ChatActivity extends AppCompatActivity {
     // красим чат под тему: фон/обои, шапка, поле ввода, панели
     private void applyChatTheme() {
         Toast.makeText(this, "Тема чата применена: " + (WkTheme.isDark() ? "тёмная" : "светлая"),
-                Toast.LENGTH_SHORT).show(); // диагностика — убедимся, что код попал в сборку; потом уберём
+                Toast.LENGTH_SHORT).show(); // диагностика, потом уберём
         try {
             android.view.ViewGroup content = (android.view.ViewGroup)
                     getWindow().getDecorView().findViewById(android.R.id.content);
@@ -233,12 +236,12 @@ public class ChatActivity extends AppCompatActivity {
             content.setBackground(bg);
         } catch (Exception ignored) {}
 
-        // каждый элемент красим отдельно: поломка одного не рушит остальные
+        // каждый элемент красим отдельно
         paint(findViewById(R.id.btnBack), WkTheme.accent(), 0xFFFFFFFF);
         paint(findViewById(R.id.btnReloadChat), WkTheme.accent(), 0xFFFFFFFF);
         paint(findViewById(R.id.tvChatTitle), WkTheme.accent(), 0xFFFFFFFF);
         paint(etMessage, WkTheme.card(), WkTheme.text());
-        paint(btnSend, WkTheme.accent(), 0xFFFFFFFF);
+        paint(findViewById(R.id.btnSend), WkTheme.accent(), 0xFFFFFFFF);
         paint(btnAttach, WkTheme.accent(), 0xFFFFFFFF);
         paint(tvChatPhotoState, WkTheme.bg(), WkTheme.text());
         paint(llReplyBar, WkTheme.card(), null);
@@ -1026,6 +1029,7 @@ public class ChatActivity extends AppCompatActivity {
         refreshMessages();
         handler.postDelayed(poller, 4000);
     }
+
     @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
     @Override protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
 
@@ -1356,7 +1360,7 @@ public class ChatActivity extends AppCompatActivity {
             LinearLayout outer = new LinearLayout(ChatActivity.this);
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(16, 4, 16, 4);
-            outer.setBackgroundColor(0x00000000); // прозрачный фон — видно обои/цвет темы
+            outer.setBackgroundColor(0x00000000); // прозрачный — сквозь него видны обои/цвет темы
 
             LinearLayout row = new LinearLayout(ChatActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1404,7 +1408,7 @@ public class ChatActivity extends AppCompatActivity {
                 if (st == null) {
                     TextView tvWait = new TextView(ChatActivity.this);
                     tvWait.setText("Стикер");
-                    tvWait.setTextColor(WkTheme.text());
+                    tvWait.setTextColor(0xFF888888);
                     tvWait.setTextSize(13);
                     bubble.addView(tvWait);
                 }
