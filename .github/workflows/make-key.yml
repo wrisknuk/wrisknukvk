@@ -9,6 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Generate keystore
         run: |
+          mkdir -p приложение/app
           keytool -genkeypair -v -keystore приложение/app/wk.keystore -alias wk \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass Riga1502 -keypass Riga1502 \
