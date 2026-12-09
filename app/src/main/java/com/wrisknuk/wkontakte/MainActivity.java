@@ -32,6 +32,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -53,6 +54,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_AVATAR_PHOTO = 102;
     private static final int REQ_CHANNEL_PHOTO = 103;
     private static final int REQ_CHANNEL_AVATAR = 104;
+    private static final int REQ_WALLPAPER = 105;
     private static final int REQ_CHANNEL_AUDIO = 401;
     private static final int REQ_VIDEO = 402;
     private static final int REQ_STORY_PHOTO = 403;
@@ -123,6 +125,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WkTheme.init(this);
+        getWindow().setStatusBarColor(WkTheme.accent());
         setContentView(R.layout.activity_main);
 
         drawer = findViewById(R.id.drawerLayout);
@@ -160,6 +164,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navRecs).setOnClickListener(v -> { drawer.closeDrawers(); showSection("recs"); });
         findViewById(R.id.navChannels).setOnClickListener(v -> { drawer.closeDrawers(); showSection("channels"); });
         findViewById(R.id.navAbout).setOnClickListener(v -> { drawer.closeDrawers(); showSection("about"); });
+        findViewById(R.id.navSettings).setOnClickListener(v -> { drawer.closeDrawers(); showSettingsDialog(); });
         findViewById(R.id.navLogout).setOnClickListener(v -> {
             getSharedPreferences("wk_auth", MODE_PRIVATE).edit().clear().apply();
             startActivity(new Intent(this, LoginActivity.class));
@@ -279,7 +284,7 @@ public class MainActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setPadding(60, 100, 60, 60);
-        box.setBackgroundColor(0xFFFFFFFF);
+        box.setBackgroundColor(WkTheme.card());
         viewAbout.addView(box, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -290,21 +295,21 @@ public class MainActivity extends AppCompatActivity {
         ivLogo.setLayoutParams(lp);
         box.addView(ivLogo);
 
-        box.addView(aboutLine("WkoNtakt.", 19, 0xFF222222, 4));
-        box.addView(aboutLine("Wrisknuk Corporations", 18, 0xFF222222, 4));
-        box.addView(aboutLine("2026 г.", 18, 0xFF222222, 24));
+        box.addView(aboutLine("WkoNtakt.", 19, WkTheme.text(), 4));
+        box.addView(aboutLine("Wrisknuk Corporations", 18, WkTheme.text(), 4));
+        box.addView(aboutLine("2026 г.", 18, WkTheme.text(), 24));
 
-        box.addView(aboutLine("Соцсеть была основана на", 16, 0xFF222222, 4));
-        box.addView(aboutLine("исходном коде мессенджера «PIK»", 16, 0xFF222222, 32));
+        box.addView(aboutLine("Соцсеть была основана на", 16, WkTheme.text(), 4));
+        box.addView(aboutLine("исходном коде мессенджера «PIK»", 16, WkTheme.text(), 32));
 
-        box.addView(aboutLine("Разработчик мессенджера «PIK» и", 16, 0xFF222222, 4));
-        box.addView(aboutLine("исходного кода: Mikhan", 16, 0xFF222222, 20));
+        box.addView(aboutLine("Разработчик мессенджера «PIK» и", 16, WkTheme.text(), 4));
+        box.addView(aboutLine("исходного кода: Mikhan", 16, WkTheme.text(), 20));
 
-        box.addView(aboutLine("Разработчик соцсети: Wrisknuk", 16, 0xFF222222, 20));
+        box.addView(aboutLine("Разработчик соцсети: Wrisknuk", 16, WkTheme.text(), 20));
 
-        box.addView(aboutLine("Тестеры: Wrisknuk, Гусеница Фёдор", 16, 0xFF222222, 48));
+        box.addView(aboutLine("Тестеры: Wrisknuk, Гусеница Фёдор", 16, WkTheme.text(), 48));
 
-        box.addView(aboutLine("Версия: 3.0", 18, 0xFF222222, 24));
+        box.addView(aboutLine("Версия: 3.0", 18, WkTheme.text(), 24));
     }
 
     private TextView aboutLine(String text, int sizeSp, int color, int topMarginDp) {
@@ -325,7 +330,7 @@ public class MainActivity extends AppCompatActivity {
     private void buildStoriesHeader() {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackgroundColor(0xFFFFFFFF);
+        header.setBackgroundColor(WkTheme.card());
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         storiesRow = new LinearLayout(this);
@@ -412,13 +417,13 @@ public class MainActivity extends AppCompatActivity {
             Bitmap scaled = Bitmap.createScaledBitmap(av, size, size, true);
             fill.setShader(new BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
         } else {
-            fill.setColor(0xFF5181B8);
+            fill.setColor(WkTheme.accent());
         }
         c.drawCircle(size / 2f, size / 2f, size / 2f - 6, fill);
         Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(6);
-        ring.setColor(hasUnviewed ? 0xFF5181B8 : 0xFFB0B0B0);
+        ring.setColor(hasUnviewed ? WkTheme.accent() : 0xFFB0B0B0);
         c.drawCircle(size / 2f, size / 2f, size / 2f - 3, ring);
         if (bmpCache.size() > 200) bmpCache.clear();
         bmpCache.put(key, out);
@@ -430,10 +435,10 @@ public class MainActivity extends AppCompatActivity {
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(0xFFE5EBF1);
+        fill.setColor(WkTheme.hover());
         c.drawCircle(size / 2f, size / 2f, size / 2f, fill);
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        text.setColor(0xFF5181B8);
+        text.setColor(WkTheme.accent());
         text.setTextSize(52);
         text.setTextAlign(Paint.Align.CENTER);
         int yPos = (int) ((size / 2f) - ((text.descent() + text.ascent()) / 2));
@@ -623,6 +628,78 @@ public class MainActivity extends AppCompatActivity {
             if (viewStoryIdx >= viewStories.size()) { storyDialog.dismiss(); return; }
             renderCurrentStory();
         });
+    }
+    
+    private void showSettingsDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+
+        final Button btnTheme = new Button(this);
+        btnTheme.setText(WkTheme.isDark() ? "☀ Светлая тема" : "🌙 Тёмная тема");
+        btnTheme.setOnClickListener(v -> {
+            WkTheme.setDark(this, !WkTheme.isDark());
+            recreate(); // перерисовать всё в новой теме
+        });
+        box.addView(btnTheme);
+
+        final TextView lblFont = new TextView(this);
+        lblFont.setText("Размер текста в чатах: " + WkTheme.msgFontSp());
+        lblFont.setTextColor(WkTheme.text());
+        box.addView(lblFont);
+        SeekBar sbFont = new SeekBar(this);
+        sbFont.setMax(11); // 12..23
+        sbFont.setProgress(WkTheme.msgFontSp() - 12);
+        sbFont.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean u) {
+                lblFont.setText("Размер текста в чатах: " + (v + 12));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                WkTheme.setMsgFontSp(MainActivity.this, s.getProgress() + 12);
+            }
+        });
+        box.addView(sbFont);
+
+        final TextView lblScale = new TextView(this);
+        lblScale.setText("Масштаб интерфейса: " + WkTheme.uiScalePct() + "%");
+        lblScale.setTextColor(WkTheme.text());
+        box.addView(lblScale);
+        SeekBar sbScale = new SeekBar(this);
+        sbScale.setMax(12); // 80..140 шаг 5
+        sbScale.setProgress((WkTheme.uiScalePct() - 80) / 5);
+        sbScale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean u) {
+                lblScale.setText("Масштаб интерфейса: " + (80 + v * 5) + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                WkTheme.setUiScale(MainActivity.this, 80 + s.getProgress() * 5);
+                recreate();
+            }
+        });
+        box.addView(sbScale);
+
+        LinearLayout wallRow = new LinearLayout(this);
+        wallRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnWall = new Button(this);
+        btnWall.setText(WkTheme.chatWall().isEmpty() ? "Выбрать обои чата" : "Заменить обои чата");
+        btnWall.setOnClickListener(v -> pickImage(REQ_WALLPAPER));
+        wallRow.addView(btnWall);
+        Button btnWallClear = new Button(this);
+        btnWallClear.setText("Сбросить");
+        btnWallClear.setOnClickListener(v -> {
+            WkTheme.setChatWall(MainActivity.this, null);
+            Toast.makeText(MainActivity.this, "Обои сброшены", Toast.LENGTH_SHORT).show();
+        });
+        wallRow.addView(btnWallClear);
+        box.addView(wallRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Настройки")
+                .setView(box)
+                .setPositiveButton("Готово", null)
+                .show();
     }
 
     private void showEditProfileDialog() {
@@ -825,7 +902,7 @@ public class MainActivity extends AppCompatActivity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(12, 10, 12, 10);
-            row.setBackgroundColor(0xFFFFFFFF);
+            row.setBackgroundColor(WkTheme.card());
 
             ImageView iv = new ImageView(MainActivity.this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -835,9 +912,9 @@ public class MainActivity extends AppCompatActivity {
             Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
             if (bmp != null) {
                 iv.setImageBitmap(bmp);
-                iv.setBackgroundColor(0xFFEDEDED);
+                iv.setBackgroundColor(WkTheme.cardAlt());
             } else {
-                iv.setBackgroundColor(0xFF5181B8);
+                iv.setBackgroundColor(WkTheme.accent());
             }
             row.addView(iv);
 
@@ -845,19 +922,19 @@ public class MainActivity extends AppCompatActivity {
             texts.setOrientation(LinearLayout.VERTICAL);
             TextView tvName = new TextView(MainActivity.this);
             tvName.setText(c.title == null || c.title.isEmpty() ? "Чат" : c.title);
-            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
+            tvName.setTextColor(WkTheme.link()); tvName.setTextSize(15);
             texts.addView(tvName);
             TextView tvLast = new TextView(MainActivity.this);
             String last = c.lastText == null ? "" : c.lastText;
             if (c.lastSender != null && c.lastSender.equals(PikApi.myUid) && !last.isEmpty()) last = "Вы: " + last;
             tvLast.setText(last);
-            tvLast.setTextColor(0xFF777777); tvLast.setTextSize(12);
+            tvLast.setTextColor(WkTheme.muted()); tvLast.setTextSize(12);
             texts.addView(tvLast);
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
             TextView tvTime = new TextView(MainActivity.this);
             tvTime.setText(PikApi.formatStamp(c.updatedAt));
-            tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
+            tvTime.setTextColor(WkTheme.muted()); tvTime.setTextSize(11);
             row.addView(tvTime);
             return row;
         }
@@ -872,7 +949,7 @@ public class MainActivity extends AppCompatActivity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(12, 10, 12, 10);
-            row.setBackgroundColor(0xFFFFFFFF);
+            row.setBackgroundColor(WkTheme.card());
 
             ImageView iv = new ImageView(MainActivity.this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -882,9 +959,9 @@ public class MainActivity extends AppCompatActivity {
             Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
             if (bmp != null) {
                 iv.setImageBitmap(bmp);
-                iv.setBackgroundColor(0xFFEDEDED);
+                iv.setBackgroundColor(WkTheme.cardAlt());
             } else {
-                iv.setBackgroundColor(0xFF5181B8);
+                iv.setBackgroundColor(WkTheme.accent());
             }
             row.addView(iv);
 
@@ -894,13 +971,13 @@ public class MainActivity extends AppCompatActivity {
             String nm = c.name.isEmpty() ? "Канал" : c.name;
             if (c.handle != null && !c.handle.isEmpty()) nm += " · @" + c.handle;
             tvName.setText(nm);
-            tvName.setTextColor(0xFF2A5885); tvName.setTextSize(15);
+            tvName.setTextColor(WkTheme.link()); tvName.setTextSize(15);
             texts.addView(tvName);
             TextView tvSub = new TextView(MainActivity.this);
             String sub = c.about.isEmpty() ? "" : c.about + " · ";
             sub += "подписчиков: " + c.subscribers;
             if (c.mine) sub += " · ваш канал";
-            tvSub.setText(sub); tvSub.setTextColor(0xFF777777); tvSub.setTextSize(12);
+            tvSub.setText(sub); tvSub.setTextColor(WkTheme.muted()); tvSub.setTextSize(12);
             texts.addView(tvSub);
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             return row;
@@ -1031,7 +1108,7 @@ public class MainActivity extends AppCompatActivity {
         ivPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ivPreview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300));
         Bitmap cur = PikApi.decodeBase64Image(c.avatar);
-        if (cur != null) ivPreview.setImageBitmap(cur); else ivPreview.setBackgroundColor(0xFF5181B8);
+        if (cur != null) ivPreview.setImageBitmap(cur); else ivPreview.setBackgroundColor(WkTheme.accent());
         box.addView(ivPreview);
         Button btnPhoto = new Button(this);
         btnPhoto.setText("Фото канала");
@@ -1268,7 +1345,7 @@ public class MainActivity extends AppCompatActivity {
 
         tvAttachState = new TextView(this);
         tvAttachState.setTextSize(12);
-        tvAttachState.setTextColor(0xFF5181B8);
+        tvAttachState.setTextColor(WkTheme.accent());
         tvAttachState.setText(buildAttachSummary().isEmpty() ? "Вложений нет" : buildAttachSummary());
         box.addView(tvAttachState);
 
@@ -1510,6 +1587,16 @@ public class MainActivity extends AppCompatActivity {
             handleStoryPhoto(data.getData());
         } else if (requestCode == REQ_STORY_VIDEO) {
             handleStoryVideo(data.getData());
+        } else if (requestCode == REQ_WALLPAPER) {
+            final Uri uri = data.getData();
+            if (uri == null) return;
+            new Thread(() -> {
+                String b64 = PikApi.compressUriToBase64(this, uri, 720);
+                if (!b64.isEmpty()) WkTheme.setChatWall(this, b64);
+                runOnUiThread(() -> Toast.makeText(this,
+                        b64.isEmpty() ? "Не удалось обработать обои" : "Обои установлены",
+                        Toast.LENGTH_SHORT).show());
+            }).start();
         }
     }
 
@@ -1772,12 +1859,12 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout outer = new LinearLayout(MainActivity.this);
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(12, 8, 12, 8);
-            outer.setBackgroundColor(0xFFFFFFFF);
+            outer.setBackgroundColor(WkTheme.bg());
 
             LinearLayout card = new LinearLayout(MainActivity.this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(16, 12, 16, 12);
-            card.setBackgroundColor(0xFFF5F5F5);
+            card.setBackgroundColor(WkTheme.card());
             card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
             outer.addView(card);
 
@@ -1798,14 +1885,14 @@ public class MainActivity extends AppCompatActivity {
             }
             TextView tvAuthor = new TextView(MainActivity.this);
             tvAuthor.setText(p.authorTitle == null || p.authorTitle.isEmpty() ? "Автор" : p.authorTitle);
-            tvAuthor.setTextColor(0xFF2A5885); tvAuthor.setTextSize(14);
+            tvAuthor.setTextColor(WkTheme.link()); tvAuthor.setTextSize(14);
             tvAuthor.setOnClickListener(v -> openAuthorOrChannel(p));
             authorRow.addView(tvAuthor);
             card.addView(authorRow);
 
             TextView tvTime = new TextView(MainActivity.this);
             tvTime.setText(PikApi.formatStamp(p.createdAt));
-            tvTime.setTextColor(0xFF999999); tvTime.setTextSize(11);
+            tvTime.setTextColor(WkTheme.muted()); tvTime.setTextSize(11);
             card.addView(tvTime);
 
             // видео: миниатюра-кадр с подписью, тап открывает плеер
@@ -1825,7 +1912,7 @@ public class MainActivity extends AppCompatActivity {
                     TextView tvVid = new TextView(MainActivity.this);
                     String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
                     tvVid.setText("▶ " + vn);
-                    tvVid.setTextColor(0xFF2A5885); tvVid.setTextSize(13);
+                    tvVid.setTextColor(WkTheme.link()); tvVid.setTextSize(13);
                     tvVid.setOnClickListener(v -> playVideoDialog(p));
                     vidRow.addView(tvVid);
                     card.addView(vidRow);
@@ -1866,7 +1953,7 @@ public class MainActivity extends AppCompatActivity {
             if (p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null) {
                 TextView tvQ = new TextView(MainActivity.this);
                 tvQ.setText("📊 " + p.pollQuestion);
-                tvQ.setTextColor(0xFF000000); tvQ.setTextSize(15);
+                tvQ.setTextColor(WkTheme.text()); tvQ.setTextSize(15);
                 card.addView(tvQ);
                 for (int i = 0; i < p.pollOptions.size(); i++) {
                     final int idx = i;
@@ -1912,10 +1999,10 @@ public class MainActivity extends AppCompatActivity {
             if (p.text != null && !p.text.isEmpty()) {
                 TextView tvText = new TextView(MainActivity.this);
                 tvText.setText(p.text);
-                tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
+                tvText.setTextColor(WkTheme.text()); tvText.setTextSize(15);
                 Linkify.addLinks(tvText, Linkify.WEB_URLS);
                 tvText.setMovementMethod(LinkMovementMethod.getInstance());
-                tvText.setLinkTextColor(0xFF2A5885);
+                tvText.setLinkTextColor(WkTheme.link());
                 card.addView(tvText);
             }
 
@@ -1928,7 +2015,8 @@ public class MainActivity extends AppCompatActivity {
                 rb.setText(cnt > 0 ? em + " " + cnt : em);
                 rb.setTextSize(13);
                 rb.setPadding(8, 0, 8, 0);
-                rb.setBackgroundColor(em.equals(p.myReaction) ? 0x33D9E7F7 : 0x00000000);
+                rb.setBackgroundColor(em.equals(p.myReaction)
+                        ? (WkTheme.isDark() ? 0x334A76A8 : 0x33D9E7F7) : 0x00000000);
                 if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
                 else rb.setEnabled(false);
                 reactRow.addView(rb);
