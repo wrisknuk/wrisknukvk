@@ -200,6 +200,51 @@ public class ChatActivity extends AppCompatActivity {
             confirmRemoveSticker(position);
             return true;
         });
+
+        applyChatTheme();
+    }
+
+    private void paint(View v, int bg, Integer fg) {
+        if (v == null) return;
+        try { v.setBackgroundColor(bg); } catch (Exception ignored) {}
+        if (fg != null && v instanceof TextView) ((TextView) v).setTextColor(fg);
+    }
+
+    // красим чат под тему: фон/обои, шапка, поле ввода, панели
+    private void applyChatTheme() {
+        Toast.makeText(this, "Тема чата применена: " + (WkTheme.isDark() ? "тёмная" : "светлая"),
+                Toast.LENGTH_SHORT).show(); // диагностика — убедимся, что код попал в сборку; потом уберём
+        try {
+            android.view.ViewGroup content = (android.view.ViewGroup)
+                    getWindow().getDecorView().findViewById(android.R.id.content);
+            android.graphics.drawable.Drawable bg = null;
+            String wall = WkTheme.chatWall();
+            if (wall != null && !wall.isEmpty()) {
+                Bitmap w = PikApi.decodeBase64Image(wall);
+                if (w != null) {
+                    android.graphics.drawable.BitmapDrawable bd =
+                            new android.graphics.drawable.BitmapDrawable(getResources(), w);
+                    bd.setTileModeXY(android.graphics.Shader.TileMode.REPEAT,
+                            android.graphics.Shader.TileMode.REPEAT);
+                    bg = bd;
+                }
+            }
+            if (bg == null) bg = new android.graphics.drawable.ColorDrawable(WkTheme.bg());
+            content.setBackground(bg);
+        } catch (Exception ignored) {}
+
+        // каждый элемент красим отдельно: поломка одного не рушит остальные
+        paint(findViewById(R.id.btnBack), WkTheme.accent(), 0xFFFFFFFF);
+        paint(findViewById(R.id.btnReloadChat), WkTheme.accent(), 0xFFFFFFFF);
+        paint(findViewById(R.id.tvChatTitle), WkTheme.accent(), 0xFFFFFFFF);
+        paint(etMessage, WkTheme.card(), WkTheme.text());
+        paint(btnSend, WkTheme.accent(), 0xFFFFFFFF);
+        paint(btnAttach, WkTheme.accent(), 0xFFFFFFFF);
+        paint(tvChatPhotoState, WkTheme.bg(), WkTheme.text());
+        paint(llReplyBar, WkTheme.card(), null);
+        paint(tvReplyText, WkTheme.card(), WkTheme.text());
+        paint(llStickerPanel, WkTheme.card(), null);
+        paint(tvStickerPackName, WkTheme.card(), WkTheme.text());
     }
 
     // из chatId "dm_a_b" достаём uid собеседника
@@ -973,7 +1018,14 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
-    @Override protected void onResume() { super.onResume(); refreshMessages(); handler.postDelayed(poller, 4000); }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyChatTheme();
+        postUpdate(); // перерисовать пузыри с новыми цветами
+        refreshMessages();
+        handler.postDelayed(poller, 4000);
+    }
     @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
     @Override protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
 
@@ -1304,7 +1356,7 @@ public class ChatActivity extends AppCompatActivity {
             LinearLayout outer = new LinearLayout(ChatActivity.this);
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(16, 4, 16, 4);
-            outer.setBackgroundColor(0xFFF5F5F5);
+            outer.setBackgroundColor(0x00000000); // прозрачный фон — видно обои/цвет темы
 
             LinearLayout row = new LinearLayout(ChatActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1313,12 +1365,14 @@ public class ChatActivity extends AppCompatActivity {
             LinearLayout bubble = new LinearLayout(ChatActivity.this);
             bubble.setOrientation(LinearLayout.VERTICAL);
             bubble.setPadding(20, 12, 20, 12);
-            bubble.setBackgroundColor(m.mine ? 0xFFD9E7F7 : 0xFFFFFFFF);
+            bubble.setBackgroundColor(m.mine
+                    ? (WkTheme.isDark() ? 0xFF3A506B : 0xFFD9E7F7)
+                    : WkTheme.card());
 
             TextView tvSender = new TextView(ChatActivity.this);
             String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
             tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt));
-            tvSender.setTextColor(0xFF5181B8); tvSender.setTextSize(12);
+            tvSender.setTextColor(WkTheme.link()); tvSender.setTextSize(12);
             bubble.addView(tvSender);
 
             // цитата ответа
@@ -1326,7 +1380,7 @@ public class ChatActivity extends AppCompatActivity {
                 TextView tvQuote = new TextView(ChatActivity.this);
                 String nm = (m.replyToName == null || m.replyToName.isEmpty()) ? "" : m.replyToName + ": ";
                 tvQuote.setText("↩ " + nm + (m.replyToText == null ? "" : m.replyToText));
-                tvQuote.setTextColor(0xFF6B8CB8);
+                tvQuote.setTextColor(WkTheme.link());
                 tvQuote.setTextSize(12);
                 tvQuote.setMaxLines(2);
                 tvQuote.setBackgroundColor(0x33D9E7F7);
@@ -1350,7 +1404,7 @@ public class ChatActivity extends AppCompatActivity {
                 if (st == null) {
                     TextView tvWait = new TextView(ChatActivity.this);
                     tvWait.setText("Стикер");
-                    tvWait.setTextColor(0xFF888888);
+                    tvWait.setTextColor(WkTheme.text());
                     tvWait.setTextSize(13);
                     bubble.addView(tvWait);
                 }
@@ -1377,7 +1431,7 @@ public class ChatActivity extends AppCompatActivity {
                     TextView tvVid = new TextView(ChatActivity.this);
                     String vn = (m.videoName == null || m.videoName.isEmpty()) ? "Видео" : m.videoName;
                     tvVid.setText("▶ " + vn);
-                    tvVid.setTextColor(0xFF2A5885); tvVid.setTextSize(13);
+                    tvVid.setTextColor(WkTheme.link()); tvVid.setTextSize(13);
                     tvVid.setOnClickListener(v -> playVideoDialog(m));
                     vidRow.addView(tvVid);
                     bubble.addView(vidRow);
@@ -1386,6 +1440,8 @@ public class ChatActivity extends AppCompatActivity {
                     String vn = (m.videoName == null || m.videoName.isEmpty()) ? "Видео" : m.videoName;
                     btnVideo.setText("▶ " + vn);
                     btnVideo.setTextSize(14);
+                    btnVideo.setBackgroundColor(WkTheme.hover());
+                    btnVideo.setTextColor(WkTheme.text());
                     btnVideo.setOnClickListener(v -> playVideoDialog(m));
                     bubble.addView(btnVideo);
                 }
@@ -1395,6 +1451,8 @@ public class ChatActivity extends AppCompatActivity {
                 Button btnVoice = new Button(ChatActivity.this);
                 btnVoice.setText(m.id.equals(playingId) ? "■" : "▶");
                 btnVoice.setTextSize(16);
+                btnVoice.setBackgroundColor(WkTheme.hover());
+                btnVoice.setTextColor(WkTheme.text());
                 final String mid = m.id, vb64 = m.voice;
                 btnVoice.setOnClickListener(v -> {
                     if (mid.equals(playingId)) {
@@ -1413,6 +1471,8 @@ public class ChatActivity extends AppCompatActivity {
                 String label = (m.audioName == null || m.audioName.isEmpty()) ? "Аудио" : m.audioName;
                 btnAudioMsg.setText((m.id.equals(playingId) ? "■ " : "▶ ") + label);
                 btnAudioMsg.setTextSize(14);
+                btnAudioMsg.setBackgroundColor(WkTheme.hover());
+                btnAudioMsg.setTextColor(WkTheme.text());
                 final String mid = m.id, ab64 = m.audio, nm = label;
                 btnAudioMsg.setOnClickListener(v -> {
                     if (mid.equals(playingId)) {
@@ -1429,7 +1489,7 @@ public class ChatActivity extends AppCompatActivity {
             if (m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollOptions != null) {
                 TextView tvQ = new TextView(ChatActivity.this);
                 tvQ.setText("📊 " + m.pollQuestion);
-                tvQ.setTextColor(0xFF000000); tvQ.setTextSize(15);
+                tvQ.setTextColor(WkTheme.text()); tvQ.setTextSize(15);
                 bubble.addView(tvQ);
                 for (int i = 0; i < m.pollOptions.size(); i++) {
                     final int idx = i;
@@ -1438,6 +1498,8 @@ public class ChatActivity extends AppCompatActivity {
                     Button ob = new Button(ChatActivity.this);
                     ob.setText(m.pollOptions.get(i) + " · " + cnt + (m.myPollVote == idx ? " ✓" : ""));
                     ob.setTextSize(14);
+                    ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED);
+                    ob.setTextColor(WkTheme.text());
                     ob.setOnClickListener(v -> voteFor(m, idx));
                     bubble.addView(ob);
                 }
@@ -1493,10 +1555,10 @@ public class ChatActivity extends AppCompatActivity {
             if (m.text != null && !m.text.isEmpty()) {
                 TextView tvText = new TextView(ChatActivity.this);
                 tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
-                tvText.setTextColor(0xFF000000); tvText.setTextSize(15);
+                tvText.setTextColor(WkTheme.text()); tvText.setTextSize(WkTheme.msgFontSp());
                 Linkify.addLinks(tvText, Linkify.WEB_URLS);
                 tvText.setMovementMethod(LinkMovementMethod.getInstance());
-                tvText.setLinkTextColor(0xFF2A5885);
+                tvText.setLinkTextColor(WkTheme.link());
                 bubble.addView(tvText);
             }
 
