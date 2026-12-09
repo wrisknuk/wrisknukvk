@@ -155,6 +155,8 @@ public class MainActivity extends AppCompatActivity {
         tvOtherUser = findViewById(R.id.tvOtherUser);
         tvOtherStatus = findViewById(R.id.tvOtherStatus);
         ivOtherAvatar = findViewById(R.id.ivOtherAvatar);
+        
+        applyTheme();
 
         findViewById(R.id.btnMenu).setOnClickListener(v -> {
             if (drawer != null) drawer.openDrawer(Gravity.LEFT);
@@ -2034,4 +2036,44 @@ public class MainActivity extends AppCompatActivity {
             openOtherProfile(p.authorId);
         }
     }
+        private void applyTheme() {
+        findViewById(R.id.contentRoot).setBackgroundColor(WkTheme.bg());
+        findViewById(R.id.topBar).setBackgroundColor(WkTheme.accent());
+        findViewById(R.id.drawerHeader).setBackgroundColor(WkTheme.accent());
+
+        int[] cards = {R.id.cardSearch, R.id.cardProfileTop, R.id.cardProfileComposer, R.id.cardRecsBar, R.id.cardChannelsBar, R.id.cardUserProfile, R.id.drawerPanel};
+        for (int id : cards) findViewById(id).setBackgroundColor(WkTheme.card());
+
+        ListView[] lists = {lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall};
+        for (ListView lv : lists) {
+            if (lv == null) continue;
+            lv.setBackgroundColor(WkTheme.card());
+            lv.setDivider(new android.graphics.drawable.ColorDrawable(WkTheme.divider()));
+            lv.setDividerHeight(1);
+        }
+
+        int[] navs = {R.id.navMessages, R.id.navProfile, R.id.navRecs, R.id.navChannels, R.id.navAbout, R.id.navSettings, R.id.navLogout};
+        for (int id : navs) {
+            Button b = findViewById(id);
+            if (b == null) continue;
+            b.setBackgroundColor(WkTheme.card());
+            b.setTextColor(R.id.navLogout == id ? 0xFFE64646 : WkTheme.text());
+        }
+
+        etStatus.setTextColor(WkTheme.text());
+        etWallPost.setTextColor(WkTheme.text());
+        etSearchUser.setTextColor(WkTheme.text());
+        etStatus.setBackgroundColor(WkTheme.hover());
+        etWallPost.setBackgroundColor(WkTheme.hover());
+        etSearchUser.setBackgroundColor(WkTheme.hover());
+        tvWallPhotoState.setTextColor(WkTheme.muted());
+        tvChannelPhotoState.setTextColor(WkTheme.muted());
+        tvOtherName.setTextColor(WkTheme.text());
+        tvOtherUser.setTextColor(WkTheme.link());
+        tvOtherStatus.setTextColor(WkTheme.muted());
+        ((TextView) findViewById(R.id.tvProfileName)).setTextColor(WkTheme.text());
+        ((TextView) findViewById(R.id.tvProfileUser)).setTextColor(WkTheme.link());
+        getWindow().setStatusBarColor(WkTheme.accent());
+    }
 }
+
