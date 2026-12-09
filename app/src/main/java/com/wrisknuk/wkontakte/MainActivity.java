@@ -632,25 +632,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
     
-    private void showSettingsDialog() {
+       private void showSettingsDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
 
         final Button btnTheme = new Button(this);
         btnTheme.setText(WkTheme.isDark() ? "☀ Светлая тема" : "🌙 Тёмная тема");
+        btnTheme.setTextColor(0xFFFFFFFF);
+        btnTheme.setBackgroundColor(WkTheme.accent());
         btnTheme.setOnClickListener(v -> {
             WkTheme.setDark(this, !WkTheme.isDark());
-            recreate(); // перерисовать всё в новой теме
+            recreate();
         });
         box.addView(btnTheme);
 
         final TextView lblFont = new TextView(this);
         lblFont.setText("Размер текста в чатах: " + WkTheme.msgFontSp());
         lblFont.setTextColor(WkTheme.text());
+        lblFont.setPadding(0, 30, 0, 10);
         box.addView(lblFont);
         SeekBar sbFont = new SeekBar(this);
-        sbFont.setMax(11); // 12..23
+        sbFont.setMax(11);
         sbFont.setProgress(WkTheme.msgFontSp() - 12);
         sbFont.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int v, boolean u) {
@@ -666,9 +669,10 @@ public class MainActivity extends AppCompatActivity {
         final TextView lblScale = new TextView(this);
         lblScale.setText("Масштаб интерфейса: " + WkTheme.uiScalePct() + "%");
         lblScale.setTextColor(WkTheme.text());
+        lblFont.setPadding(0, 30, 0, 10);
         box.addView(lblScale);
         SeekBar sbScale = new SeekBar(this);
-        sbScale.setMax(12); // 80..140 шаг 5
+        sbScale.setMax(12);
         sbScale.setProgress((WkTheme.uiScalePct() - 80) / 5);
         sbScale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int v, boolean u) {
@@ -686,10 +690,14 @@ public class MainActivity extends AppCompatActivity {
         wallRow.setOrientation(LinearLayout.HORIZONTAL);
         Button btnWall = new Button(this);
         btnWall.setText(WkTheme.chatWall().isEmpty() ? "Выбрать обои чата" : "Заменить обои чата");
+        btnWall.setTextColor(0xFFFFFFFF);
+        btnWall.setBackgroundColor(WkTheme.accent());
         btnWall.setOnClickListener(v -> pickImage(REQ_WALLPAPER));
         wallRow.addView(btnWall);
         Button btnWallClear = new Button(this);
         btnWallClear.setText("Сбросить");
+        btnWallClear.setTextColor(WkTheme.text());
+        btnWallClear.setBackgroundColor(WkTheme.hover());
         btnWallClear.setOnClickListener(v -> {
             WkTheme.setChatWall(MainActivity.this, null);
             Toast.makeText(MainActivity.this, "Обои сброшены", Toast.LENGTH_SHORT).show();
@@ -697,11 +705,20 @@ public class MainActivity extends AppCompatActivity {
         wallRow.addView(btnWallClear);
         box.addView(wallRow);
 
-        new AlertDialog.Builder(this)
+        AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("Настройки")
                 .setView(box)
                 .setPositiveButton("Готово", null)
                 .show();
+
+        // красим сам диалог под тему
+        d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(WkTheme.card()));
+        int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+        if (titleId != 0) {
+            TextView t = d.findViewById(titleId);
+            if (t != null) t.setTextColor(WkTheme.text());
+        }
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(WkTheme.link());
     }
 
     private void showEditProfileDialog() {
