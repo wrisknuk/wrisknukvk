@@ -1429,7 +1429,7 @@ public class ChatActivity extends AppCompatActivity {
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(bmp);
         iv.setAdjustViewBounds(true);
-        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрытить", null).show();
+        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
     }
 
     // ===================== ПРОСМОТР ВИДЕО =====================
