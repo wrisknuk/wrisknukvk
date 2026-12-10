@@ -6,6 +6,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Matrix;
+import android.graphics.PaintDrawable;
+import android.graphics.Shader;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
@@ -215,24 +219,7 @@ public class ChatActivity extends AppCompatActivity {
 
     // красим чат под тему: фон/обои, шапка, поле ввода, панели
     private void applyChatTheme() {
-        try {
-            android.view.ViewGroup content = (android.view.ViewGroup)
-                    getWindow().getDecorView().findViewById(android.R.id.content);
-            android.graphics.drawable.Drawable bg = null;
-            String wall = WkTheme.chatWall();
-            if (wall != null && !wall.isEmpty()) {
-                Bitmap w = PikApi.decodeBase64Image(wall);
-                if (w != null) {
-                    android.graphics.drawable.BitmapDrawable bd =
-                            new android.graphics.drawable.BitmapDrawable(getResources(), w);
-                    bd.setTileModeXY(android.graphics.Shader.TileMode.REPEAT,
-                            android.graphics.Shader.TileMode.REPEAT);
-                    bg = bd;
-                }
-            }
-            if (bg == null) bg = new android.graphics.drawable.ColorDrawable(WkTheme.bg());
-            content.setBackground(bg);
-        } catch (Exception ignored) {}
+        applyWallpaper();
 
         // каждый элемент красим отдельно
         paint(findViewById(R.id.btnBack), WkTheme.accent(), 0xFFFFFFFF);
@@ -246,6 +233,43 @@ public class ChatActivity extends AppCompatActivity {
         paint(tvReplyText, WkTheme.card(), WkTheme.text());
         paint(llStickerPanel, WkTheme.card(), null);
         paint(tvStickerPackName, WkTheme.card(), WkTheme.text());
+    }
+
+    // обои чата: одна картинка растягивается на весь экран (centerCrop) —
+    // никаких тайлов и повторов. Если обоев нет — сплошной цвет темы.
+    private void applyWallpaper() {
+        try {
+            android.view.ViewGroup content = (android.view.ViewGroup)
+                    getWindow().getDecorView().findViewById(android.R.id.content);
+            String wall = WkTheme.chatWall();
+            Bitmap w = (wall == null || wall.isEmpty()) ? null : PikApi.decodeBase64Image(wall);
+            if (w == null) {
+                content.setBackground(new android.graphics.drawable.ColorDrawable(WkTheme.bg()));
+                return;
+            }
+            // размеры content известны только после layout — рисуем через post
+            content.post(() -> {
+                try {
+                    if (content.getWidth() == 0 || content.getHeight() == 0) return;
+                    // масштаб по большей стороне: картинка накрывает экран целиком
+                    float scale = Math.max(
+                            (float) content.getWidth() / w.getWidth(),
+                            (float) content.getHeight() / w.getHeight());
+                    Matrix m = new Matrix();
+                    m.setScale(scale, scale);
+                    // центрируем, чтобы crop съел края поровну
+                    float dx = (content.getWidth() - w.getWidth() * scale) / 2f;
+                    float dy = (content.getHeight() - w.getHeight() * scale) / 2f;
+                    m.postTranslate(dx, dy);
+                    BitmapShader sh = new BitmapShader(w,
+                            Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                    sh.setLocalMatrix(m);
+                    PaintDrawable d = new PaintDrawable();
+                    d.getPaint().setShader(sh);
+                    content.setBackground(d);
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
     }
 
     // из chatId "dm_a_b" достаём uid собеседника
