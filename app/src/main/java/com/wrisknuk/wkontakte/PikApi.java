@@ -575,7 +575,7 @@ public class PikApi {
                 .put("otherAvatar", cachedUserAvatar(other))
                 .put("lastText", preview).put("updatedAt", now);
 
-        final String[] resp = new String[1];
+        final JSONObject[] resp = new JSONObject[1];
         final Exception[] err = new Exception[4];
         Thread t1 = new Thread(() -> {
             try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; }
