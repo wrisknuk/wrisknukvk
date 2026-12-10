@@ -215,8 +215,6 @@ public class ChatActivity extends AppCompatActivity {
 
     // красим чат под тему: фон/обои, шапка, поле ввода, панели
     private void applyChatTheme() {
-        Toast.makeText(this, "Тема чата применена: " + (WkTheme.isDark() ? "тёмная" : "светлая"),
-                Toast.LENGTH_SHORT).show(); // диагностика, потом уберём
         try {
             android.view.ViewGroup content = (android.view.ViewGroup)
                     getWindow().getDecorView().findViewById(android.R.id.content);
