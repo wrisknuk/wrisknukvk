@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -13,7 +14,10 @@ public class LoginActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // тема должна знать своё состояние уже на экране входа — она показывается до MainActivity
+        WkTheme.init(this);
         setContentView(R.layout.activity_login);
+        applyTheme();
 
         EditText etUser = findViewById(R.id.etUser);
         EditText etName = findViewById(R.id.etName);
@@ -77,5 +81,34 @@ public class LoginActivity extends AppCompatActivity {
                 }
             }).start();
         });
+    }
+
+    // красим экран входа под тему: фон, поля, кнопки и строку ошибки
+    private void applyTheme() {
+        // если у корня разметки есть фон — перекроем цветом темы; id может отличаться, пробуем мягко
+        View root = findViewById(android.R.id.content);
+        root.setBackground(new android.graphics.drawable.ColorDrawable(WkTheme.bg()));
+
+        int[] accentBtns = {R.id.btnLogin, R.id.btnReg};
+        for (int id : accentBtns) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            v.setBackgroundColor(WkTheme.accent());
+            if (v instanceof TextView) ((TextView) v).setTextColor(0xFFFFFFFF);
+        }
+
+        int[] fields = {R.id.etUser, R.id.etName, R.id.etPass};
+        for (int id : fields) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            v.setBackgroundColor(WkTheme.hover());
+            if (v instanceof TextView) {
+                ((TextView) v).setTextColor(WkTheme.text());
+                ((TextView) v).setHintTextColor(WkTheme.muted());
+            }
+        }
+
+        TextView err = findViewById(R.id.tvErr);
+        if (err != null) err.setTextColor(0xFFE64646);
     }
 }
