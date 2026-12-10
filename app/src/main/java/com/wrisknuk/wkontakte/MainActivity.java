@@ -155,7 +155,7 @@ public class MainActivity extends AppCompatActivity {
         tvOtherUser = findViewById(R.id.tvOtherUser);
         tvOtherStatus = findViewById(R.id.tvOtherStatus);
         ivOtherAvatar = findViewById(R.id.ivOtherAvatar);
-        
+
         applyTheme();
 
         findViewById(R.id.btnMenu).setOnClickListener(v -> {
@@ -631,8 +631,8 @@ public class MainActivity extends AppCompatActivity {
             renderCurrentStory();
         });
     }
-    
-       private void showSettingsDialog() {
+
+    private void showSettingsDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 20, 40, 0);
@@ -1131,6 +1131,8 @@ public class MainActivity extends AppCompatActivity {
         box.addView(ivPreview);
         Button btnPhoto = new Button(this);
         btnPhoto.setText("Фото канала");
+        btnPhoto.setTextColor(0xFFFFFFFF);
+        btnPhoto.setBackgroundColor(WkTheme.accent());
         btnPhoto.setOnClickListener(v -> {
             pendingAvatarChannelId = c.id;
             pickImage(REQ_CHANNEL_AVATAR);
@@ -1378,6 +1380,8 @@ public class MainActivity extends AppCompatActivity {
         rowBtns.setOrientation(LinearLayout.HORIZONTAL);
         btnClipInDialog = new Button(this);
         btnClipInDialog.setText("📎");
+        btnClipInDialog.setTextColor(0xFFFFFFFF);
+        btnClipInDialog.setBackgroundColor(WkTheme.accent());
         btnClipInDialog.setOnClickListener(v -> {
             if (recording) { stopRecording(true); return; }
             showAttachMenu();
@@ -1385,6 +1389,8 @@ public class MainActivity extends AppCompatActivity {
         rowBtns.addView(btnClipInDialog);
         Button btnPoll = new Button(this);
         btnPoll.setText("📊");
+        btnPoll.setTextColor(0xFFFFFFFF);
+        btnPoll.setBackgroundColor(WkTheme.accent());
         btnPoll.setOnClickListener(v -> showPollDialog());
         rowBtns.addView(btnPoll);
         box.addView(rowBtns);
@@ -1940,6 +1946,8 @@ public class MainActivity extends AppCompatActivity {
                     String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
                     btnVideo.setText("▶ " + vn);
                     btnVideo.setTextSize(14);
+                    btnVideo.setBackgroundColor(WkTheme.hover());
+                    btnVideo.setTextColor(WkTheme.text());
                     btnVideo.setOnClickListener(v -> playVideoDialog(p));
                     card.addView(btnVideo);
                 }
@@ -1949,6 +1957,8 @@ public class MainActivity extends AppCompatActivity {
                 Button btnVoice = new Button(MainActivity.this);
                 btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
                 btnVoice.setTextSize(16);
+                btnVoice.setBackgroundColor(WkTheme.hover());
+                btnVoice.setTextColor(WkTheme.text());
                 final String pid = p.id, vb64 = p.voice;
                 btnVoice.setOnClickListener(v -> {
                     if (pid.equals(playingId)) { stopPlayback(); btnVoice.setText("▶"); }
@@ -1961,6 +1971,8 @@ public class MainActivity extends AppCompatActivity {
                 String label = (p.audioName == null || p.audioName.isEmpty()) ? "Аудио" : p.audioName;
                 btnAudio.setText((p.id.equals(playingId) ? "■ " : "▶ ") + label);
                 btnAudio.setTextSize(14);
+                btnAudio.setBackgroundColor(WkTheme.hover());
+                btnAudio.setTextColor(WkTheme.text());
                 final String pid = p.id, ab64 = p.audio, nm = label;
                 btnAudio.setOnClickListener(v -> {
                     if (pid.equals(playingId)) { stopPlayback(); btnAudio.setText("▶ " + nm); }
@@ -1982,6 +1994,8 @@ public class MainActivity extends AppCompatActivity {
                     boolean mineVote = p.myPollVote == idx;
                     ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
                     ob.setTextSize(14);
+                    ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED);
+                    ob.setTextColor(WkTheme.text());
                     ob.setOnClickListener(v -> votePost(p, idx));
                     card.addView(ob);
                 }
@@ -2034,6 +2048,7 @@ public class MainActivity extends AppCompatActivity {
                 rb.setText(cnt > 0 ? em + " " + cnt : em);
                 rb.setTextSize(13);
                 rb.setPadding(8, 0, 8, 0);
+                rb.setTextColor(WkTheme.text());
                 rb.setBackgroundColor(em.equals(p.myReaction)
                         ? (WkTheme.isDark() ? 0x334A76A8 : 0x33D9E7F7) : 0x00000000);
                 if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
@@ -2053,7 +2068,8 @@ public class MainActivity extends AppCompatActivity {
             openOtherProfile(p.authorId);
         }
     }
-        private void applyTheme() {
+
+    private void applyTheme() {
         findViewById(R.id.contentRoot).setBackgroundColor(WkTheme.bg());
         findViewById(R.id.topBar).setBackgroundColor(WkTheme.accent());
         findViewById(R.id.drawerHeader).setBackgroundColor(WkTheme.accent());
@@ -2077,6 +2093,20 @@ public class MainActivity extends AppCompatActivity {
             b.setTextColor(R.id.navLogout == id ? 0xFFE64646 : WkTheme.text());
         }
 
+        // докрашиваем кнопки шапок и экранов, чьи стили жили в XML:
+        // обновления, поиск чата, скрепки, отправки, подписка и прочие
+        int[] accentButtons = {R.id.btnMenu, R.id.btnRefreshChats, R.id.btnStartChat,
+                R.id.btnRefreshRecs, R.id.btnCreateChannel, R.id.btnChannelBack,
+                R.id.btnChannelPost, R.id.btnChannelAttach, R.id.btnSubscribe,
+                R.id.btnRefreshChannels, R.id.btnWallSend, R.id.btnWallAttach,
+                R.id.btnSaveStatus, R.id.btnChangeAvatar, R.id.btnOtherBack};
+        for (int id : accentButtons) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            v.setBackgroundColor(WkTheme.accent());
+            if (v instanceof TextView) ((TextView) v).setTextColor(0xFFFFFFFF);
+        }
+
         etStatus.setTextColor(WkTheme.text());
         etWallPost.setTextColor(WkTheme.text());
         etSearchUser.setTextColor(WkTheme.text());
@@ -2090,7 +2120,7 @@ public class MainActivity extends AppCompatActivity {
         tvOtherStatus.setTextColor(WkTheme.muted());
         ((TextView) findViewById(R.id.tvProfileName)).setTextColor(WkTheme.text());
         ((TextView) findViewById(R.id.tvProfileUser)).setTextColor(WkTheme.link());
+        ((TextView) findViewById(R.id.tvTopTitle)).setTextColor(0xFFFFFFFF);
         getWindow().setStatusBarColor(WkTheme.accent());
     }
 }
-
