@@ -1,12 +1,13 @@
 package com.wrisknuk.wkontakte;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.content.ClipData;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -17,10 +18,12 @@ import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.provider.OpenableColumns;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
 import android.util.Base64;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -79,6 +82,10 @@ public class MainActivity extends AppCompatActivity {
     private EditText etSearchUser, etStatus, etWallPost;
     private String lastViewedUid = null;
 
+    // непрочитанные диалоги: chatId → есть/нет. Считаем дёшево — по метке read_<uid>,
+    // без загрузки всех сообщений (те стоят мегабайты Base64 на каждый чат).
+    private final java.util.Map<String, Boolean> unreadMap = new java.util.HashMap<>();
+
     // Вложения публикации
     private final List<String> pendingImages = new ArrayList<>();
     private String pendingVoice = null;
@@ -94,7 +101,22 @@ public class MainActivity extends AppCompatActivity {
     private Button btnClipInDialog = null; // скрепка внутри диалога
 
     private PostAdapter wallAdapter, recsAdapter, channelPostsAdapter, otherWallAdapter;
-    private final java.util.Map<String, Bitmap> bmpCache = new java.util.HashMap<>();
+
+    // ==== кеш битмапов: лимит в байтах, сам выкидывает старое ====
+    // 1/8 доступной хип-памяти: на устройстве с 1 ГБ ОЗУ это единицы МБ под картинки.
+    // Выселенные битмапы не рециклим: view может ещё их держать, приберёт GC.
+    private final LruCache<String, Bitmap> bmpCache = new LruCache<String, Bitmap>(cacheMaxBytes()) {
+        @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
+    };
+
+    private static int cacheMaxBytes() {
+        try {
+            int half = (int) (Runtime.getRuntime().maxMemory() / 8);
+            return Math.max(4 * 1024 * 1024, half);
+        } catch (Exception e) {
+            return 8 * 1024 * 1024;
+        }
+    }
 
     private String currentChannelId = null;
     private String currentChannelName = null;
@@ -121,6 +143,12 @@ public class MainActivity extends AppCompatActivity {
     // воспроизведение (лента, каналы, стены)
     private MediaPlayer player;
     private String playingId = "";
+
+    // ==== уведомления: фоновый поллинг новых сообщений ====
+    private final Handler notifHandler = new Handler();
+    private final Runnable notifPoller = new Runnable() {
+        @Override public void run() { checkNewMessages(); notifHandler.postDelayed(this, 15000); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -227,6 +255,7 @@ public class MainActivity extends AppCompatActivity {
 
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
             PikApi.ChatItem item = chats.get(position);
+            WkNotifier.cancel(this, item.id); // открыли чат — висящее уведомление гасим
             Intent i = new Intent(this, ChatActivity.class);
             i.putExtra("chatId", item.id);
             i.putExtra("chatTitle", item.title);
@@ -258,6 +287,9 @@ public class MainActivity extends AppCompatActivity {
         // чат просит открыть профиль собеседника
         String openUid = getIntent().getStringExtra("openUserId");
         if (openUid != null && !openUid.isEmpty()) openOtherProfile(openUid);
+
+        // уведомления: первый прогон через 5 секунд, дальше каждые 15
+        notifHandler.postDelayed(notifPoller, 5000);
     }
 
     @Override
@@ -271,8 +303,69 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // вернулись из чата — обновляем список, чтобы новый и «подросшие» чаты встали на места
+        // вернулись из чата — обновляем список: новый чат встанет наверх, бейдж погаснет
         if ("messages".equals(currentSection)) loadChats();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) bmpCache.evictAll();
+    }
+
+    // ===================== УВЕДОМЛЕНИЯ =====================
+
+    // дёшево: loadChats (список мелких записей), сравнение updatedAt с запомненным.
+    // Никаких loadMessages — счётчик сообщений здесь не нужен, достаточно факта нового.
+    private void checkNewMessages() {
+        if (PikApi.idToken == null || PikApi.idToken.isEmpty() || PikApi.myUid == null || PikApi.myUid.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                List<PikApi.ChatItem> list = PikApi.loadChats();
+                android.content.SharedPreferences sp = getSharedPreferences("wk_notif", MODE_PRIVATE);
+                for (PikApi.ChatItem c : list) {
+                    if (c.updatedAt <= 0) continue;
+                    long seen = sp.getLong(c.id, 0);
+                    boolean fromOther = c.lastSender != null && !c.lastSender.isEmpty()
+                            && !c.lastSender.equals(PikApi.myUid);
+                    if (seen == 0) {
+                        // базовая точка: то, что уже есть при первом запуске, не уведомляем
+                        sp.edit().putLong(c.id, c.updatedAt).apply();
+                        continue;
+                    }
+                    if (c.updatedAt > seen) {
+                        if (fromOther) {
+                            String title = (c.title == null || c.title.isEmpty()) ? "Новое сообщение" : c.title;
+                            WkNotifier.show(MainActivity.this, c.id, title, c.lastText == null ? "" : c.lastText);
+                        }
+                        sp.edit().putLong(c.id, c.updatedAt).apply();
+                    }
+                }
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    // ===================== ПАМЯТЬ =====================
+
+    // декод base64 сразу с уменьшением до maxDim по большей стороне: вместо битмапа
+    // 2160px (~25 МБ) получаем нужный размер — в 4–9 раз меньше памяти
+    private static Bitmap decodeScaled(String b64, int maxDim) {
+        if (b64 == null || b64.isEmpty()) return null;
+        try {
+            byte[] d = Base64.decode(b64, Base64.DEFAULT);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            int sample = 1;
+            if (maxDim > 0) {
+                while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= maxDim) sample *= 2;
+            }
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(d, 0, d.length, o2);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // ===================== РАЗДЕЛ «О НАС» =====================
@@ -405,7 +498,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // круглая маска аватара + кольцо: синее — есть непросмотренные, серое — всё просмотрено
+    // круглая маска аватара + кольцо: цветное — есть непросмотренные, серое — всё просмотрено
     private Bitmap storyCircle(String uid, boolean hasUnviewed) {
         String key = "st_" + uid + (hasUnviewed ? "_1" : "_0");
         Bitmap b = bmpCache.get(key);
@@ -413,7 +506,7 @@ public class MainActivity extends AppCompatActivity {
         int size = 96;
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
-        Bitmap av = PikApi.decodeBase64Image(PikApi.avatarOf(uid));
+        Bitmap av = decodeScaled(PikApi.avatarOf(uid), 96);
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         if (av != null) {
             Bitmap scaled = Bitmap.createScaledBitmap(av, size, size, true);
@@ -427,7 +520,6 @@ public class MainActivity extends AppCompatActivity {
         ring.setStrokeWidth(6);
         ring.setColor(hasUnviewed ? WkTheme.accent() : 0xFFB0B0B0);
         c.drawCircle(size / 2f, size / 2f, size / 2f - 3, ring);
-        if (bmpCache.size() > 200) bmpCache.clear();
         bmpCache.put(key, out);
         return out;
     }
@@ -604,8 +696,10 @@ public class MainActivity extends AppCompatActivity {
                             advanceStory();
                         }
                     } else {
-                        Bitmap bmp = PikApi.decodeBase64Image(mt[0]);
-                        if (bmp == null && mt[1] != null && !mt[1].isEmpty()) bmp = PikApi.decodeBase64Image(mt[1]);
+                        int maxDim = Math.max(getResources().getDisplayMetrics().widthPixels,
+                                getResources().getDisplayMetrics().heightPixels);
+                        Bitmap bmp = decodeScaled(mt[0], maxDim);
+                        if (bmp == null && mt[1] != null && !mt[1].isEmpty()) bmp = decodeScaled(mt[1], maxDim);
                         if (bmp == null) { advanceStory(); return; }
                         ImageView iv = new ImageView(MainActivity.this);
                         iv.setImageBitmap(bmp);
@@ -669,7 +763,7 @@ public class MainActivity extends AppCompatActivity {
         final TextView lblScale = new TextView(this);
         lblScale.setText("Масштаб интерфейса: " + WkTheme.uiScalePct() + "%");
         lblScale.setTextColor(WkTheme.text());
-        lblFont.setPadding(0, 30, 0, 10);
+        lblScale.setPadding(0, 30, 0, 10);
         box.addView(lblScale);
         SeekBar sbScale = new SeekBar(this);
         sbScale.setMax(12);
@@ -778,7 +872,7 @@ public class MainActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.tvProfileName)).setText(PikApi.myName);
         ((TextView) findViewById(R.id.tvProfileUser)).setText("@" + PikApi.myUsername);
         etStatus.setText(PikApi.myStatus);
-        Bitmap bmp = PikApi.decodeBase64Image(PikApi.myAvatar);
+        Bitmap bmp = decodeScaled(PikApi.myAvatar, 256);
         if (bmp != null) { ivDrawerAvatar.setImageBitmap(bmp); ivProfileAvatar.setImageBitmap(bmp); }
     }
 
@@ -821,7 +915,7 @@ public class MainActivity extends AppCompatActivity {
                     tvOtherName.setText(n);
                     tvOtherUser.setText("@" + u.username);
                     tvOtherStatus.setText(u.status == null ? "" : u.status);
-                    Bitmap bmp = PikApi.decodeBase64Image(u.avatar);
+                    Bitmap bmp = decodeScaled(u.avatar, 256);
                     if (bmp != null) ivOtherAvatar.setImageBitmap(bmp); else ivOtherAvatar.setImageDrawable(null);
                     otherWallAdapter = new PostAdapter(wall);
                     lvOtherWall.setAdapter(otherWallAdapter);
@@ -928,7 +1022,7 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
             lp.setMargins(0, 0, 16, 0);
             iv.setLayoutParams(lp);
-            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
+            Bitmap bmp = decodeScaled(c.avatar, 128);
             if (bmp != null) {
                 iv.setImageBitmap(bmp);
                 iv.setBackgroundColor(WkTheme.cardAlt());
@@ -951,9 +1045,27 @@ public class MainActivity extends AppCompatActivity {
             texts.addView(tvLast);
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
+            // бейдж непрочитанного: точка, если есть сообщения после метки прочтения
+            Boolean unread = unreadMap.get(c.id);
+            if (unread != null && unread) {
+                TextView tvBadge = new TextView(MainActivity.this);
+                tvBadge.setText("●");
+                tvBadge.setTextSize(16);
+                tvBadge.setTextColor(0xFFE64646);
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                bp.leftMargin = 12;
+                tvBadge.setLayoutParams(bp);
+                row.addView(tvBadge);
+            }
+
             TextView tvTime = new TextView(MainActivity.this);
             tvTime.setText(PikApi.formatStamp(c.updatedAt));
             tvTime.setTextColor(WkTheme.muted()); tvTime.setTextSize(11);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.leftMargin = unread != null && unread ? 4 : 12;
+            tvTime.setLayoutParams(tp);
             row.addView(tvTime);
             return row;
         }
@@ -975,7 +1087,7 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(100, 100);
             lp.setMargins(0, 0, 16, 0);
             iv.setLayoutParams(lp);
-            Bitmap bmp = PikApi.decodeBase64Image(c.avatar);
+            Bitmap bmp = decodeScaled(c.avatar, 128);
             if (bmp != null) {
                 iv.setImageBitmap(bmp);
                 iv.setBackgroundColor(WkTheme.cardAlt());
@@ -1126,7 +1238,7 @@ public class MainActivity extends AppCompatActivity {
         ImageView ivPreview = new ImageView(this);
         ivPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ivPreview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300));
-        Bitmap cur = PikApi.decodeBase64Image(c.avatar);
+        Bitmap cur = decodeScaled(c.avatar, 400);
         if (cur != null) ivPreview.setImageBitmap(cur); else ivPreview.setBackgroundColor(WkTheme.accent());
         box.addView(ivPreview);
         Button btnPhoto = new Button(this);
@@ -1177,7 +1289,21 @@ public class MainActivity extends AppCompatActivity {
     private void loadChats() {
         new Thread(() -> {
             try {
-                chats = PikApi.loadChats();
+                List<PikApi.ChatItem> loaded = PikApi.loadChats();
+                // бейджи: один дешёвый GET (read_<uid>) на чат, где последнее сообщение не наше
+                for (PikApi.ChatItem c : loaded) {
+                    boolean unread = false;
+                    if (c.lastSender != null && !c.lastSender.isEmpty()
+                            && !c.lastSender.equals(PikApi.myUid) && c.updatedAt > 0) {
+                        try {
+                            long myRead = PikApi.chatReadAt(c.id, PikApi.myUid);
+                            // без метки считаем всё прочитанным — как и в unreadCount
+                            unread = myRead > 0 && c.updatedAt > myRead;
+                        } catch (Exception ignored) {}
+                    }
+                    unreadMap.put(c.id, unread);
+                }
+                chats = loaded;
                 runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
@@ -1548,7 +1674,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); }
     @Override
-    protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
+    protected void onDestroy() {
+        stopPlayback();
+        stopRecording(false);
+        notifHandler.removeCallbacks(notifPoller);
+        bmpCache.evictAll();
+        super.onDestroy();
+    }
 
     // ===================== ВЫБОР ФАЙЛОВ =====================
 
@@ -1805,13 +1937,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ===================== КАРТИНКИ: КЕШ И ПРОСМОТР =====================
 
+    // декод с уменьшением: в ленте достаточно 720px, полная картинка декодируется только при просмотре
     private Bitmap cachedFull(String postId, int idx, String b64) {
         if (b64 == null || b64.isEmpty()) return null;
         String key = postId + "_" + idx;
         Bitmap b = bmpCache.get(key);
         if (b == null) {
-            b = PikApi.decodeBase64Image(b64);
-            if (b != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(key, b); }
+            b = decodeScaled(b64, 720);
+            if (b != null) bmpCache.put(key, b);
         }
         return b;
     }
@@ -1821,8 +1954,8 @@ public class MainActivity extends AppCompatActivity {
         if (thumb != null && !thumb.isEmpty()) {
             t = bmpCache.get(postId + "_t");
             if (t == null) {
-                t = PikApi.decodeBase64Image(thumb);
-                if (t != null) { if (bmpCache.size() > 200) bmpCache.clear(); bmpCache.put(postId + "_t", t); }
+                t = decodeScaled(thumb, 360);
+                if (t != null) bmpCache.put(postId + "_t", t);
             }
         }
         if (t == null) t = cachedFull(postId, 0, fallbackFull);
@@ -1831,7 +1964,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void showFullImage(String b64) {
         if (b64 == null || b64.isEmpty()) return;
-        Bitmap bmp = PikApi.decodeBase64Image(b64);
+        int maxDim = Math.max(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels);
+        Bitmap bmp = decodeScaled(b64, maxDim);
         if (bmp == null) return;
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(bmp);
@@ -1897,7 +2032,7 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout authorRow = new LinearLayout(MainActivity.this);
             authorRow.setOrientation(LinearLayout.HORIZONTAL);
             authorRow.setGravity(Gravity.CENTER_VERTICAL);
-            Bitmap av = PikApi.decodeBase64Image(p.authorAvatar);
+            Bitmap av = decodeScaled(p.authorAvatar, 128);
             if (av != null) {
                 ImageView iv = new ImageView(MainActivity.this);
                 iv.setImageBitmap(av);
