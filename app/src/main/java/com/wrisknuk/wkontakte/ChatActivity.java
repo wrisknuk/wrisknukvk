@@ -1,11 +1,13 @@
 package com.wrisknuk.wkontakte;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Matrix;
 import android.graphics.Shader;
@@ -22,6 +24,7 @@ import android.provider.OpenableColumns;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
 import android.util.Base64;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -46,11 +49,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 public class ChatActivity extends AppCompatActivity {
@@ -98,7 +99,25 @@ public class ChatActivity extends AppCompatActivity {
     private String lastKey = "";
     private long lastUpdatedAt = 0;
     private boolean fullLoaded = false;
-    private final Map<String, Bitmap> bmpCache = new HashMap<>();
+
+    // ==== кеш битмапов: лимит в байтах, сам выкидывает старое ====
+    // 1/8 памяти приложения: на устройстве с хипом 64 МБ это ~8 МБ под картинки —
+    // ровно столько, сколько безопасно для 1 ГБ ОЗУ. Выселенные битмапы НЕ рециклим:
+    // view ещё может их держать, приберёт GC.
+    private final LruCache<String, Bitmap> bmpCache = new LruCache<String, Bitmap>(cacheMaxBytes()) {
+        @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
+    };
+
+    private static int cacheMaxBytes() {
+        try {
+            ActivityManager am = (ActivityManager) APP_CTX.getSystemService(ACTIVITY_SERVICE);
+            if (am != null) return Math.max(4 * 1024 * 1024, am.getMemoryClass() * 1024 / 8);
+        } catch (Exception ignored) {}
+        return 8 * 1024 * 1024;
+    }
+
+    private static android.content.Context APP_CTX;
+
     // стикеры, чей resolveMedia уже запущен (чтобы не качать повторно)
     private final Set<String> pendingStickerResolves = new HashSet<>();
 
@@ -132,6 +151,7 @@ public class ChatActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        APP_CTX = getApplicationContext();
         setContentView(R.layout.activity_chat);
 
         chatId = getIntent().getStringExtra("chatId");
@@ -175,7 +195,7 @@ public class ChatActivity extends AppCompatActivity {
                     runOnUiThread(() -> {
                         if (u.name != null && !u.name.isEmpty())
                             ((TextView) findViewById(R.id.tvChatTitle)).setText(u.name);
-                        Bitmap bmp = PikApi.decodeBase64Image(u.avatar);
+                        Bitmap bmp = decodeScaled(u.avatar, 128);
                         if (bmp != null) ivChatAvatar.setImageBitmap(bmp);
                     });
                 } catch (Exception ignored) {}
@@ -222,6 +242,34 @@ public class ChatActivity extends AppCompatActivity {
         applyChatTheme();
     }
 
+    // ===================== ПАМЯТЬ =====================
+
+    // декод base64 сразу с уменьшением до maxDim: вместо битмапа 720x960 (~2.7 МБ)
+    // получаем битмап нужного размера — в 4–9 раз меньше памяти
+    private static Bitmap decodeScaled(String b64, int maxDim) {
+        if (b64 == null || b64.isEmpty()) return null;
+        try {
+            byte[] d = Base64.decode(b64, Base64.DEFAULT);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            int sample = 1;
+            while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= maxDim) sample *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(d, 0, d.length, o2);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // система просит освободить память — выкидываем весь кеш картинок
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) bmpCache.evictAll();
+    }
+
     // ===================== ТЕМА =====================
 
     // маленький помощник: красим элемент, если он есть; поломка одного не рушит остальные
@@ -256,7 +304,7 @@ public class ChatActivity extends AppCompatActivity {
             android.view.ViewGroup content = (android.view.ViewGroup)
                     getWindow().getDecorView().findViewById(android.R.id.content);
             String wall = WkTheme.chatWall();
-            Bitmap w = (wall == null || wall.isEmpty()) ? null : PikApi.decodeBase64Image(wall);
+            Bitmap w = (wall == null || wall.isEmpty()) ? null : decodeScaled(wall, 1080);
             if (w == null) {
                 content.setBackground(new android.graphics.drawable.ColorDrawable(WkTheme.bg()));
                 return;
@@ -385,11 +433,8 @@ public class ChatActivity extends AppCompatActivity {
                     Bitmap b = bmpCache.get("pk_" + pack.id + "_" + i);
                     if (b == null) {
                         try {
-                            b = PikApi.decodeBase64Image(PikApi.resolveMedia(s));
-                            if (b != null) {
-                                if (bmpCache.size() > 300) bmpCache.clear();
-                                bmpCache.put("pk_" + pack.id + "_" + i, b);
-                            }
+                            b = decodeScaled(PikApi.resolveMedia(s), 200);
+                            if (b != null) bmpCache.put("pk_" + pack.id + "_" + i, b);
                         } catch (Exception ignored) {}
                     }
                     if (b != null) {
@@ -410,7 +455,13 @@ public class ChatActivity extends AppCompatActivity {
     private Bitmap decodeStickerForGrid(String ref, int position) {
         if (ref == null || ref.isEmpty()) return null;
         if (ref.startsWith("pk:")) return bmpCache.get(ref.substring(3));
-        return PikApi.decodeBase64Image(ref);
+        String key = "gp_" + position;
+        Bitmap b = bmpCache.get(key);
+        if (b == null) {
+            b = decodeScaled(ref, 200);
+            if (b != null) bmpCache.put(key, b);
+        }
+        return b;
     }
 
     private void refreshPackGridOnly() {
@@ -880,6 +931,7 @@ public class ChatActivity extends AppCompatActivity {
                     playingId = "";
                     p.release();
                     if (player == p) player = null;
+                    f.delete();
                 });
                 mp.prepareAsync();
             } catch (Exception e) {
@@ -1069,7 +1121,7 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
-    @Override protected void onDestroy() { stopPlayback(); stopRecording(false); super.onDestroy(); }
+    @Override protected void onDestroy() { stopPlayback(); stopRecording(false); bmpCache.evictAll(); super.onDestroy(); }
 
     // Полный перезагруз — по кнопке ⟳
     private void fullReload() {
@@ -1095,14 +1147,13 @@ public class ChatActivity extends AppCompatActivity {
             if (m.sticker == null || m.sticker.isEmpty()) continue;
             if (!m.sticker.startsWith("chunk:")) continue;
             String key = "st_" + m.id;
-            if (bmpCache.containsKey(key) || pendingStickerResolves.contains(key)) continue;
+            if (bmpCache.get(key) != null || pendingStickerResolves.contains(key)) continue;
             pendingStickerResolves.add(key);
             final String ref = m.sticker;
             new Thread(() -> {
                 try {
-                    Bitmap b = PikApi.decodeBase64Image(PikApi.resolveMedia(ref));
+                    Bitmap b = decodeScaled(PikApi.resolveMedia(ref), 200);
                     if (b != null) {
-                        if (bmpCache.size() > 300) bmpCache.clear();
                         bmpCache.put(key, b);
                         postUpdate();
                     }
@@ -1368,14 +1419,17 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
+    // просмотр полного фото: декод по размеру экрана, а не «как есть»
     private void showFullImage(String b64) {
         if (b64 == null || b64.isEmpty()) return;
-        Bitmap bmp = PikApi.decodeBase64Image(b64);
+        int maxDim = Math.max(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels);
+        Bitmap bmp = decodeScaled(b64, maxDim);
         if (bmp == null) return;
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(bmp);
         iv.setAdjustViewBounds(true);
-        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
+        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрытить", null).show();
     }
 
     // ===================== ПРОСМОТР ВИДЕО =====================
@@ -1461,8 +1515,8 @@ public class ChatActivity extends AppCompatActivity {
             if (m.sticker != null && !m.sticker.isEmpty()) {
                 Bitmap st = bmpCache.get("st_" + m.id);
                 if (st == null && !m.sticker.startsWith("chunk:")) {
-                    st = PikApi.decodeBase64Image(m.sticker);
-                    if (st != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put("st_" + m.id, st); }
+                    st = decodeScaled(m.sticker, 200);
+                    if (st != null) bmpCache.put("st_" + m.id, st);
                 }
                 ImageView iv = new ImageView(ChatActivity.this);
                 if (st != null) iv.setImageBitmap(st);
@@ -1481,11 +1535,13 @@ public class ChatActivity extends AppCompatActivity {
 
             // видео: стоп-кадр с подписью, тап открывает плеер
             if (m.video != null && !m.video.isEmpty()) {
-                Bitmap vt = (m.videoThumb != null && !m.videoThumb.isEmpty())
-                        ? bmpCache.get(m.id + "_v") : null;
-                if (vt == null && m.videoThumb != null && !m.videoThumb.isEmpty()) {
-                    vt = PikApi.decodeBase64Image(m.videoThumb);
-                    if (vt != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(m.id + "_v", vt); }
+                Bitmap vt = null;
+                if (m.videoThumb != null && !m.videoThumb.isEmpty()) {
+                    vt = bmpCache.get(m.id + "_v");
+                    if (vt == null) {
+                        vt = decodeScaled(m.videoThumb, 360);
+                        if (vt != null) bmpCache.put(m.id + "_v", vt);
+                    }
                 }
                 if (vt != null) {
                     LinearLayout vidRow = new LinearLayout(ChatActivity.this);
@@ -1580,16 +1636,16 @@ public class ChatActivity extends AppCompatActivity {
                 if (m.thumb != null && !m.thumb.isEmpty()) {
                     t = bmpCache.get(m.id + "_t");
                     if (t == null) {
-                        t = PikApi.decodeBase64Image(m.thumb);
-                        if (t != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(m.id + "_t", t); }
+                        t = decodeScaled(m.thumb, 360);
+                        if (t != null) bmpCache.put(m.id + "_t", t);
                     }
                 }
                 if (t == null) {
                     String ck = m.id + "_0";
                     t = bmpCache.get(ck);
                     if (t == null && !m.image.isEmpty()) {
-                        t = PikApi.decodeBase64Image(m.image);
-                        if (t != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(ck, t); }
+                        t = decodeScaled(m.image, 720);
+                        if (t != null) bmpCache.put(ck, t);
                     }
                 }
                 if (t != null) {
@@ -1606,8 +1662,8 @@ public class ChatActivity extends AppCompatActivity {
                     String ck = m.id + "_" + i;
                     Bitmap bmp = bmpCache.get(ck);
                     if (bmp == null) {
-                        bmp = PikApi.decodeBase64Image(m.images.get(i));
-                        if (bmp != null) { if (bmpCache.size() > 300) bmpCache.clear(); bmpCache.put(ck, bmp); }
+                        bmp = decodeScaled(m.images.get(i), 720);
+                        if (bmp != null) bmpCache.put(ck, bmp);
                     }
                     if (bmp != null) {
                         ImageView iv = new ImageView(ChatActivity.this);
@@ -1639,7 +1695,11 @@ public class ChatActivity extends AppCompatActivity {
                 row.addView(bubble, bp);
                 bubble.setOnLongClickListener(v -> { showMsgMenu(m); return true; });
             } else {
-                Bitmap av = PikApi.decodeBase64Image(m.avatar);
+                Bitmap av = bmpCache.get(m.id + "_av");
+                if (av == null) {
+                    av = decodeScaled(m.avatar, 128);
+                    if (av != null) bmpCache.put(m.id + "_av", av);
+                }
                 if (av != null) {
                     ImageView iv = new ImageView(ChatActivity.this);
                     iv.setImageBitmap(av);
