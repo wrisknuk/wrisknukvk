@@ -8,7 +8,7 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Matrix;
-import android.graphics.PaintDrawable;
+import android.graphics.drawable.PaintDrawable;
 import android.graphics.Shader;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
