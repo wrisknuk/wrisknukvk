@@ -38,6 +38,10 @@ public class PikApi {
     // уходят чанками в коллекцию files
     public static final int CHUNK_THRESHOLD = 600000;
 
+    // история чата грузится страницей: 50 сообщений — компромисс между полнотой и памятью
+    // (на слабых устройствах 100 сообщений с Base64-вложениями давили хип)
+    private static final int MSG_PAGE = 50;
+
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
 
@@ -408,7 +412,7 @@ public class PikApi {
     }
 
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        List<Object[]> docs = fsQueryOrdered("chats/" + chatId, "messages", "createdAt", true, 100);
+        List<Object[]> docs = fsQueryOrdered("chats/" + chatId, "messages", "createdAt", true, MSG_PAGE);
         Collections.reverse(docs);
         List<MsgItem> out = new ArrayList<>();
         for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
@@ -436,7 +440,7 @@ public class PikApi {
                     .put("field", new JSONObject().put("fieldPath", "createdAt"))
                     .put("op", "GREATER_THAN")
                     .put("value", toFs(after)));
-            List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", 100);
+            List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", MSG_PAGE);
             List<MsgItem> out = new ArrayList<>();
             for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
             return out;
@@ -452,6 +456,38 @@ public class PikApi {
         if (i <= 0) return "";
         String a = rest.substring(0, i), b = rest.substring(i + 1);
         return a.equals(myUid) ? b : (b.equals(myUid) ? a : "");
+    }
+
+    // ===================== ПРОЧИТАНО =====================
+    // Метки хранятся в документе чата как поля read_<uid> = время последнего
+    // прочитанного сообщения. fsSet с updateMask дописывает только это поле,
+    // не трогая lastMessage/updatedAt/members.
+
+    /** Отмечает, что uid прочитал все сообщения чата до момента at включительно. */
+    public static void markChatRead(String chatId, String uid, long at) throws Exception {
+        fsSet("chats/" + chatId, new JSONObject().put("read_" + uid, at));
+    }
+
+    /** Метка прочтения uid в чате: 0 — метки ещё нет. */
+    public static long chatReadAt(String chatId, String uid) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId);
+        return f.optLong("read_" + uid, 0);
+    }
+
+    /**
+     * Число непрочитанных сообщений в чате для uid.
+     * Если метки прочтения нет — считаем всё прочитанным (первый вход без горы бейджей).
+     * Загружает страницу сообщений чата — вызов дорогой, кешируйте результат в списке диалогов.
+     */
+    public static int unreadCount(String chatId, String uid) throws Exception {
+        long myRead = chatReadAt(chatId, uid);
+        if (myRead <= 0) return 0;
+        int n = 0;
+        List<MsgItem> page = loadMessages(chatId);
+        for (MsgItem m : page) {
+            if (m.createdAt > myRead && m.senderId != null && !m.senderId.equals(uid)) n++;
+        }
+        return n;
     }
 
     public static void sendMessage(String chatId, String text, String image) throws Exception {
@@ -539,13 +575,19 @@ public class PikApi {
                 .put("otherAvatar", cachedUserAvatar(other))
                 .put("lastText", preview).put("updatedAt", now);
 
-        final JSONObject[] resp = new JSONObject[1];
+        final String[] resp = new String[1];
         final Exception[] err = new Exception[4];
-        Thread t1 = new Thread(() -> { try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; } });
-        Thread t2 = new Thread(() -> { try { fsSet("chats/" + chatId, new JSONObject()
-                .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
-                .put("updatedAt", now)); } catch (Exception e) { err[1] = e; } });
-        Thread t3 = new Thread(() -> { try { fsSet("userChats/" + myUid + "/chats/" + chatId, myEntry); } catch (Exception e) { err[2] = e; } });
+        Thread t1 = new Thread(() -> {
+            try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; }
+        });
+        Thread t2 = new Thread(() -> {
+            try { fsSet("chats/" + chatId, new JSONObject()
+                    .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
+                    .put("updatedAt", now)); } catch (Exception e) { err[1] = e; }
+        });
+        Thread t3 = new Thread(() -> {
+            try { fsSet("userChats/" + myUid + "/chats/" + chatId, myEntry); } catch (Exception e) { err[2] = e; }
+        });
         Thread t4 = new Thread(() -> {
             if (other.isEmpty()) return;
             try {
@@ -1505,10 +1547,25 @@ public class PikApi {
     }
 
     public static Bitmap decodeBase64Image(String b64) {
+        return decodeBase64ImageScaled(b64, 0);
+    }
+
+    // декод с уменьшением до maxDim по большей стороне. maxDim = 0 — как есть.
+    // Экономит в 4–9 раз памяти: битмап 720px вместо 2160px — это разница между ~2.7 МБ и ~25 МБ.
+    public static Bitmap decodeBase64ImageScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
         try {
             byte[] d = Base64.decode(b64, Base64.DEFAULT);
-            return BitmapFactory.decodeByteArray(d, 0, d.length);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            int sample = 1;
+            if (maxDim > 0) {
+                while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= maxDim) sample *= 2;
+            }
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(d, 0, d.length, o2);
         } catch (Exception e) {
             return null;
         }
