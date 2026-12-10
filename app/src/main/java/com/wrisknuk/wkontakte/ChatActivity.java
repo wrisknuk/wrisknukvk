@@ -8,13 +8,14 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Matrix;
-import android.graphics.drawable.PaintDrawable;
 import android.graphics.Shader;
+import android.graphics.drawable.PaintDrawable;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
@@ -58,6 +59,7 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQ_AUDIO = 401;
     private static final int REQ_VIDEO = 402;
     private static final int REQ_STICKER_PICK = 501;
+    private static final int REQ_NOTIF = 601;
     private static final int MAX_PHOTOS = 6;
     // Firestore не принимает документ больше 1 МБ, поэтому файлы свыше ~600 КБ base64
     // уходят чанками в коллекцию files — лимит снова человеческий: 5 МБ
@@ -103,6 +105,10 @@ public class ChatActivity extends AppCompatActivity {
     // профиль собеседника из шапки
     private String otherUid = "";
 
+    // ==== прочитано ====
+    private long otherReadAt = 0;   // до какого времени собеседник всё прочитал (для галочек)
+    private long myMarkedReadAt = 0; // до какого времени мы уже отметились как прочитавшие
+
     // запись голоса
     private MediaRecorder recorder;
     private String voicePath;
@@ -146,6 +152,14 @@ public class ChatActivity extends AppCompatActivity {
         findViewById(R.id.btnReloadChat).setOnClickListener(v -> fullReload());
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
         findViewById(R.id.btnReplyCancel).setOnClickListener(v -> cancelBar());
+
+        // разрешение на уведомления (Android 13+)
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
 
         // тап по имени или аватару в шапке — профиль собеседника
         final ImageView ivChatAvatar = findViewById(R.id.ivChatAvatar);
@@ -779,6 +793,7 @@ public class ChatActivity extends AppCompatActivity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startRecording();
         }
+        // REQ_NOTIF: отдельного действия не нужно — если разрешил, уведомления пойдут сами
     }
 
     private void startRecording() {
@@ -1046,6 +1061,7 @@ public class ChatActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        WkNotifier.cancel(this, chatId); // зашли в чат — висящее уведомление гасим
         applyChatTheme();
         postUpdate(); // перерисовать пузыри с новыми цветами
         refreshMessages();
@@ -1117,6 +1133,18 @@ public class ChatActivity extends AppCompatActivity {
                 if (first < newCount) lvMessages.setSelectionFromTop(first, top);
                 else lvMessages.setSelection(newCount - 1);
             }
+
+            // отметка «прочитано»: пользователь видит низ чата — фиксируем время последнего сообщения
+            if (wasAtBottom && !snapshot.isEmpty() && otherUid != null && !otherUid.isEmpty()) {
+                final long lastAt = snapshot.get(snapshot.size() - 1).createdAt;
+                if (lastAt > myMarkedReadAt) {
+                    myMarkedReadAt = lastAt;
+                    final String cid = chatId;
+                    new Thread(() -> {
+                        try { PikApi.markChatRead(cid, PikApi.myUid, lastAt); } catch (Exception ignored) {}
+                    }).start();
+                }
+            }
         });
     }
 
@@ -1133,14 +1161,26 @@ public class ChatActivity extends AppCompatActivity {
                     long up = 0;
                     try { up = PikApi.chatUpdatedAt(chatId); } catch (Exception ignored) {}
                     lastUpdatedAt = up;
+                    if (!otherUid.isEmpty()) {
+                        try { otherReadAt = PikApi.chatReadAt(chatId, otherUid); } catch (Exception ignored) {}
+                    }
                     fullLoaded = true;
                     fillPollDataIfNeeded(messages);
                     resolveStickersIfNeeded(messages);
                     postUpdate();
                     return;
                 }
-                // дёшево: только метка времени чата
+                // дёшево: метка времени чата + метка прочтения собеседника
                 long up = PikApi.chatUpdatedAt(chatId);
+                if (!otherUid.isEmpty()) {
+                    try {
+                        long or = PikApi.chatReadAt(chatId, otherUid);
+                        if (or != otherReadAt) {
+                            otherReadAt = or;
+                            runOnUiThread(this::postUpdate); // галочки могли смениться без новых сообщений
+                        }
+                    } catch (Exception ignored) {}
+                }
                 if (up == lastUpdatedAt) return; // ничего не изменилось — ни одного тяжёлого запроса
                 // удалённые сообщения вычисляем по списку ключей (это килобайты, не мегабайты)
                 try {
@@ -1397,7 +1437,10 @@ public class ChatActivity extends AppCompatActivity {
 
             TextView tvSender = new TextView(ChatActivity.this);
             String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
-            tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt));
+            // галочки прочтения на своих сообщениях: ✓ — отправлено, ✓✓ — собеседник прочитал
+            String ticks = "";
+            if (m.mine) ticks = (m.createdAt <= otherReadAt) ? "  ✓✓" : "  ✓";
+            tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt) + ticks);
             tvSender.setTextColor(WkTheme.link()); tvSender.setTextSize(12);
             bubble.addView(tvSender);
 
