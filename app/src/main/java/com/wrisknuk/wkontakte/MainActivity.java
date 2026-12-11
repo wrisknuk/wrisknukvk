@@ -2012,4 +2012,248 @@ public class MainActivity extends AppCompatActivity {
             }
         }).start();
     }
+    // ===================== АДАПТЕР ПОСТОВ =====================
+
+    private class PostAdapter extends ArrayAdapter<PikApi.PostItem> {
+        PostAdapter(List<PikApi.PostItem> items) { super(MainActivity.this, 0, items); }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            final PikApi.PostItem p = getItem(position);
+            LinearLayout outer = new LinearLayout(MainActivity.this);
+            outer.setOrientation(LinearLayout.VERTICAL);
+            outer.setPadding(12, 8, 12, 8);
+            outer.setBackgroundColor(WkTheme.bg());
+
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(16, 12, 16, 12);
+            card.setBackgroundColor(WkTheme.card());
+            card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
+            outer.addView(card);
+
+            LinearLayout authorRow = new LinearLayout(MainActivity.this);
+            authorRow.setOrientation(LinearLayout.HORIZONTAL);
+            authorRow.setGravity(Gravity.CENTER_VERTICAL);
+            Bitmap av = decodeScaled(p.authorAvatar, 128);
+            if (av != null) {
+                ImageView iv = new ImageView(MainActivity.this);
+                iv.setImageBitmap(av);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(72, 72);
+                ap.setMargins(0, 0, 12, 0);
+                iv.setLayoutParams(ap);
+                iv.setOnClickListener(v -> openAuthorOrChannel(p));
+                authorRow.addView(iv);
+            }
+            TextView tvAuthor = new TextView(MainActivity.this);
+            tvAuthor.setText(p.authorTitle == null || p.authorTitle.isEmpty() ? "Автор" : p.authorTitle);
+            tvAuthor.setTextColor(WkTheme.link()); tvAuthor.setTextSize(14);
+            tvAuthor.setOnClickListener(v -> openAuthorOrChannel(p));
+            authorRow.addView(tvAuthor);
+            card.addView(authorRow);
+
+            TextView tvTime = new TextView(MainActivity.this);
+            tvTime.setText(PikApi.formatStamp(p.createdAt));
+            tvTime.setTextColor(WkTheme.muted()); tvTime.setTextSize(11);
+            card.addView(tvTime);
+
+            if (p.video != null && !p.video.isEmpty()) {
+                Bitmap vt = (p.videoThumb != null && !p.videoThumb.isEmpty())
+                        ? cachedFull(p.id, 99, p.videoThumb) : null;
+                if (vt != null) {
+                    LinearLayout vidRow = new LinearLayout(MainActivity.this);
+                    vidRow.setOrientation(LinearLayout.VERTICAL);
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(vt);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    iv.setOnClickListener(v -> playVideoDialog(p));
+                    vidRow.addView(iv);
+                    TextView tvVid = new TextView(MainActivity.this);
+                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
+                    tvVid.setText("▶ " + vn);
+                    tvVid.setTextColor(WkTheme.link()); tvVid.setTextSize(13);
+                    tvVid.setOnClickListener(v -> playVideoDialog(p));
+                    vidRow.addView(tvVid);
+                    card.addView(vidRow);
+                } else {
+                    Button btnVideo = new Button(MainActivity.this);
+                    String vn = (p.videoName == null || p.videoName.isEmpty()) ? "Видео" : p.videoName;
+                    btnVideo.setText("▶ " + vn);
+                    btnVideo.setTextSize(14);
+                    btnVideo.setBackgroundColor(WkTheme.hover());
+                    btnVideo.setTextColor(WkTheme.text());
+                    btnVideo.setOnClickListener(v -> playVideoDialog(p));
+                    card.addView(btnVideo);
+                }
+            }
+
+            if (p.voice != null && !p.voice.isEmpty()) {
+                Button btnVoice = new Button(MainActivity.this);
+                btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
+                btnVoice.setTextSize(16);
+                btnVoice.setBackgroundColor(WkTheme.hover());
+                btnVoice.setTextColor(WkTheme.text());
+                final String pid = p.id, vb64 = p.voice;
+                btnVoice.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); btnVoice.setText("▶"); }
+                    else { playMedia(pid, vb64, "voice.aac"); btnVoice.setText("■"); }
+                });
+                card.addView(btnVoice);
+            }
+            if (p.audio != null && !p.audio.isEmpty()) {
+                Button btnAudio = new Button(MainActivity.this);
+                String label = (p.audioName == null || p.audioName.isEmpty()) ? "Аудио" : p.audioName;
+                btnAudio.setText((p.id.equals(playingId) ? "■ " : "▶ ") + label);
+                btnAudio.setTextSize(14);
+                btnAudio.setBackgroundColor(WkTheme.hover());
+                btnAudio.setTextColor(WkTheme.text());
+                final String pid = p.id, ab64 = p.audio, nm = label;
+                btnAudio.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); btnAudio.setText("▶ " + nm); }
+                    else { playMedia(pid, ab64, nm); btnAudio.setText("■ " + nm); }
+                });
+                card.addView(btnAudio);
+            }
+
+            if (p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null) {
+                TextView tvQ = new TextView(MainActivity.this);
+                tvQ.setText("📊 " + p.pollQuestion);
+                tvQ.setTextColor(WkTheme.text()); tvQ.setTextSize(15);
+                card.addView(tvQ);
+                for (int i = 0; i < p.pollOptions.size(); i++) {
+                    final int idx = i;
+                    int cnt = 0;
+                    if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
+                    Button ob = new Button(MainActivity.this);
+                    boolean mineVote = p.myPollVote == idx;
+                    ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
+                    ob.setTextSize(14);
+                    ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED);
+                    ob.setTextColor(WkTheme.text());
+                    ob.setOnClickListener(v -> votePost(p, idx));
+                    card.addView(ob);
+                }
+            }
+
+            if (p.images != null && !p.images.isEmpty()) {
+                Bitmap t = cachedThumb(p.id, p.thumb, p.image);
+                if (t != null) {
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setImageBitmap(t);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxHeight(400);
+                    iv.setPadding(0, 4, 0, 4);
+                    final String full = p.image;
+                    iv.setOnClickListener(v -> showFullImage(full));
+                    card.addView(iv);
+                }
+                for (int i = 1; i < p.images.size(); i++) {
+                    Bitmap bmp = cachedFull(p.id, i, p.images.get(i));
+                    if (bmp != null) {
+                        ImageView iv = new ImageView(MainActivity.this);
+                        iv.setImageBitmap(bmp);
+                        iv.setAdjustViewBounds(true);
+                        iv.setMaxHeight(600);
+                        iv.setPadding(0, 4, 0, 4);
+                        final String full = p.images.get(i);
+                        iv.setOnClickListener(v -> showFullImage(full));
+                        card.addView(iv);
+                    }
+                }
+            }
+
+            if (p.text != null && !p.text.isEmpty()) {
+                TextView tvText = new TextView(MainActivity.this);
+                tvText.setText(p.text);
+                tvText.setTextColor(WkTheme.text()); tvText.setTextSize(15);
+                Linkify.addLinks(tvText, Linkify.WEB_URLS);
+                tvText.setMovementMethod(LinkMovementMethod.getInstance());
+                tvText.setLinkTextColor(WkTheme.link());
+                card.addView(tvText);
+            }
+
+            LinearLayout reactRow = new LinearLayout(MainActivity.this);
+            reactRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String em : REACTIONS) {
+                int cnt = 0;
+                if (p.reactionCounts != null && p.reactionCounts.containsKey(em)) cnt = p.reactionCounts.get(em);
+                Button rb = new Button(MainActivity.this);
+                rb.setText(cnt > 0 ? em + " " + cnt : em);
+                rb.setTextSize(13);
+                rb.setPadding(8, 0, 8, 0);
+                rb.setTextColor(WkTheme.text());
+                rb.setBackgroundColor(em.equals(p.myReaction)
+                        ? (WkTheme.isDark() ? 0x334A76A8 : 0x33D9E7F7) : 0x00000000);
+                if (!scopeOf(p).isEmpty()) rb.setOnClickListener(v -> toggleReactionFor(p, em));
+                else rb.setEnabled(false);
+                reactRow.addView(rb);
+            }
+            card.addView(reactRow);
+
+            return outer;
+        }
+    }
+
+    private void openAuthorOrChannel(final PikApi.PostItem p) {
+        if (p.isChannel && p.channelId != null && !p.channelId.isEmpty()) {
+            openChannel(p.channelId, p.channelName);
+        } else if (p.authorId != null && !p.authorId.isEmpty()) {
+            openOtherProfile(p.authorId);
+        }
+    }
+
+    private void applyTheme() {
+        findViewById(R.id.contentRoot).setBackgroundColor(WkTheme.bg());
+        findViewById(R.id.topBar).setBackgroundColor(WkTheme.accent());
+        findViewById(R.id.drawerHeader).setBackgroundColor(WkTheme.accent());
+
+        int[] cards = {R.id.cardSearch, R.id.cardProfileTop, R.id.cardProfileComposer, R.id.cardRecsBar, R.id.cardChannelsBar, R.id.cardUserProfile, R.id.drawerPanel};
+        for (int id : cards) findViewById(id).setBackgroundColor(WkTheme.card());
+
+        ListView[] lists = {lvDialogs, lvWall, lvRecs, lvChannels, lvOtherWall};
+        for (ListView lv : lists) {
+            if (lv == null) continue;
+            lv.setBackgroundColor(WkTheme.card());
+            lv.setDivider(new android.graphics.drawable.ColorDrawable(WkTheme.divider()));
+            lv.setDividerHeight(1);
+        }
+
+        int[] navs = {R.id.navMessages, R.id.navProfile, R.id.navRecs, R.id.navChannels, R.id.navAbout, R.id.navSettings, R.id.navLogout};
+        for (int id : navs) {
+            Button b = findViewById(id);
+            if (b == null) continue;
+            b.setBackgroundColor(WkTheme.card());
+            b.setTextColor(R.id.navLogout == id ? 0xFFE64646 : WkTheme.text());
+        }
+
+        int[] accentButtons = {R.id.btnMenu, R.id.btnRefreshChats, R.id.btnStartChat,
+                R.id.btnRefreshRecs, R.id.btnCreateChannel, R.id.btnChannelBack,
+                R.id.btnChannelPost, R.id.btnChannelAttach, R.id.btnSubscribe,
+                R.id.btnRefreshChannels, R.id.btnWallSend, R.id.btnWallAttach,
+                R.id.btnSaveStatus, R.id.btnChangeAvatar, R.id.btnOtherBack};
+        for (int id : accentButtons) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            v.setBackgroundColor(WkTheme.accent());
+            if (v instanceof TextView) ((TextView) v).setTextColor(0xFFFFFFFF);
+        }
+
+        etStatus.setTextColor(WkTheme.text());
+        etWallPost.setTextColor(WkTheme.text());
+        etSearchUser.setTextColor(WkTheme.text());
+        etStatus.setBackgroundColor(WkTheme.hover());
+        etWallPost.setBackgroundColor(WkTheme.hover());
+        etSearchUser.setBackgroundColor(WkTheme.hover());
+        tvWallPhotoState.setTextColor(WkTheme.muted());
+        tvChannelPhotoState.setTextColor(WkTheme.muted());
+        tvOtherName.setTextColor(WkTheme.text());
+        tvOtherUser.setTextColor(WkTheme.link());
+        tvOtherStatus.setTextColor(WkTheme.muted());
+        ((TextView) findViewById(R.id.tvProfileName)).setTextColor(WkTheme.text());
+        ((TextView) findViewById(R.id.tvProfileUser)).setTextColor(WkTheme.link());
+        ((TextView) findViewById(R.id.tvTopTitle)).setTextColor(0xFFFFFFFF);
+        getWindow().setStatusBarColor(WkTheme.accent());
+    }
 }
