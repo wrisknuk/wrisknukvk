@@ -1958,4 +1958,56 @@ public class PikApi {
             return (s == null || s.isEmpty()) ? "Ошибка сети" : "Ответ сервера: " + s.substring(0, Math.min(s.length(), 200));
         }
     }
+
+    // ===================== НАСТРОЙКИ И УДАЛЕНИЕ ГРУПП =====================
+
+    public static void updateGroupInfo(String chatId, String title, String avatar) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId);
+        if (!myUid.equals(f.optString("adminId", ""))) throw new ApiError("Менять группу может только админ");
+        JSONObject upd = new JSONObject();
+        if (title != null && !title.trim().isEmpty()) upd.put("title", title.trim());
+        if (avatar != null) upd.put("avatar", avatar);
+        if (upd.length() > 0) fsSet("chats/" + chatId, upd);
+    }
+
+    public static void deleteGroup(String chatId) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId);
+        if (!myUid.equals(f.optString("adminId", ""))) throw new ApiError("Удалить группу может только админ");
+        JSONObject members = f.optJSONObject("members");
+        if (members != null) {
+            java.util.Iterator<String> it = members.keys();
+            while (it.hasNext()) {
+                try { fsDelete("userChats/" + it.next() + "/chats/" + chatId); } catch (Exception ignored) {}
+            }
+        }
+        try {
+            List<String> ids = loadMessageIds(chatId);
+            for (String id : ids) {
+                try { fsDelete("chats/" + chatId + "/messages/" + id); } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        fsDelete("chats/" + chatId);
+    }
+
+    // ===================== ПЕРЕВОД =====================
+    // Публичный эндпоинт Google Translate (client=gtx): без ключа и оплаты.
+    public static String translateText(String text, String targetLang) throws Exception {
+        if (text == null || text.trim().isEmpty()) return "";
+        String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
+                + targetLang + "&dt=t&q=" + java.net.URLEncoder.encode(text, "UTF-8");
+        Request r = new Request.Builder().url(url).get().build();
+        Response resp = http.newCall(r).execute();
+        String s = resp.body() == null ? "" : resp.body().string();
+        if (!resp.isSuccessful()) throw new ApiError("Перевод недоступен (" + resp.code() + ")");
+        JSONArray arr = new JSONArray(s);
+        StringBuilder sb = new StringBuilder();
+        JSONArray parts = arr.optJSONArray(0);
+        if (parts != null) {
+            for (int i = 0; i < parts.length(); i++) {
+                JSONArray seg = parts.optJSONArray(i);
+                if (seg != null) sb.append(seg.optString(0, ""));
+            }
+        }
+        return sb.toString();
+    }
 }
