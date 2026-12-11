@@ -61,6 +61,7 @@ public class PikApi {
     public static class ChatItem {
         public String id = ""; public String title = ""; public String avatar = "";
         public String lastText = ""; public String lastSender = ""; public long updatedAt = 0;
+        public int unread = 0;
         public List<String> members = new ArrayList<>();
     }
     public static class MsgItem {
@@ -69,6 +70,7 @@ public class PikApi {
         public List<String> images = new ArrayList<>();
         public String voice = ""; public String audio = ""; public String audioName = "";
         public String video = ""; public String videoName = ""; public String videoThumb = "";
+        public String circle = ""; public String circleThumb = "";
         public String sticker = "";
         public String pollQuestion = ""; public List<String> pollOptions = new ArrayList<>();
         public Map<Integer, Integer> pollCounts = new HashMap<>(); public int myPollVote = -1;
@@ -139,40 +141,40 @@ public class PikApi {
     }
 
     public static void register(String username, String name, String password) throws Exception {
-    username = username.trim().toLowerCase();
-    if (!username.matches("^[a-z][a-z0-9_]{2,31}$"))
-        throw new ApiError("Юзернейм: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
-    if (password == null || password.length() < 6)
-        throw new ApiError("Пароль слишком короткий (минимум 6 символов)");
-    JSONObject body = new JSONObject()
-            .put("email", username + EMAIL_DOMAIN)
-            .put("password", password)
-            .put("returnSecureToken", true);
-    JSONObject j;
-    try {
-        j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + FIREBASE_API_KEY, body);
-    } catch (ApiError e) {
-        String m = e.getMessage() == null ? "" : e.getMessage();
-        if (m.contains("уже занят")) {
-            // учётка осталась с прошлой попытки, когда правила Firestore были закрыты.
-            // Входим по тому же паролю: если пароль совпал — это тот же человек,
-            // дозаписываем профиль; если нет — ник правда занят другим.
-            j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body);
-        } else {
-            throw e;
+        username = username.trim().toLowerCase();
+        if (!username.matches("^[a-z][a-z0-9_]{2,31}$"))
+            throw new ApiError("Юзернейм: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
+        if (password == null || password.length() < 6)
+            throw new ApiError("Пароль слишком короткий (минимум 6 символов)");
+        JSONObject body = new JSONObject()
+                .put("email", username + EMAIL_DOMAIN)
+                .put("password", password)
+                .put("returnSecureToken", true);
+        JSONObject j;
+        try {
+            j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + FIREBASE_API_KEY, body);
+        } catch (ApiError e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("уже занят")) {
+                // учётка осталась с прошлой попытки, когда правила Firestore были закрыты.
+                // Входим по тому же паролю: если пароль совпал — это тот же человек,
+                // дозаписываем профиль; если нет — ник правда занят другим.
+                j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body);
+            } else {
+                throw e;
+            }
         }
+        idToken = j.getString("idToken");
+        myUid = j.getString("localId");
+        myName = name;
+        myUsername = username;
+        myStatus = "";
+        myAvatar = "";
+        fsSet("users/" + myUid, new JSONObject()
+                .put("username", myUsername).put("name", myName)
+                .put("status", "").put("avatar", ""));
+        fsSet("usernames/" + myUsername, new JSONObject().put("uid", myUid));
     }
-    idToken = j.getString("idToken");
-    myUid = j.getString("localId");
-    myName = name;
-    myUsername = username;
-    myStatus = "";
-    myAvatar = "";
-    fsSet("users/" + myUid, new JSONObject()
-            .put("username", myUsername).put("name", myName)
-            .put("status", "").put("avatar", ""));
-    fsSet("usernames/" + myUsername, new JSONObject().put("uid", myUid));
-}
 
     private static void loadMyProfile() throws Exception {
         try {
@@ -272,6 +274,7 @@ public class PikApi {
             c.id = chatId;
             c.updatedAt = e.optLong("updatedAt");
             c.lastText = e.optString("lastText", "");
+            c.unread = e.optInt("unread", 0);
             String other = e.optString("otherUid", "");
             if (!other.isEmpty()) {
                 String nm = e.optString("otherName", "");
@@ -297,11 +300,10 @@ public class PikApi {
                         c.lastSender = lm.optString("senderId", "");
                     }
                     c.updatedAt = f.optLong("updatedAt", c.updatedAt);
-                    if (c.members.size() >= 2) {
-                        String o = c.members.get(0).equals(myUid) ? c.members.get(1) : c.members.get(0);
-                        c.title = cachedName(o);
-                        c.avatar = cachedUserAvatar(o);
-                    } else c.title = "Чат";
+                    String t = f.optString("title", "");
+                    c.title = t.isEmpty() ? "Чат" : t;
+                    c.avatar = f.optString("avatar", "");
+                    if (c.members.size() < 2) c.title = t.isEmpty() ? "Чат" : t;
                     out.add(c);
                 } catch (Exception ignored) {}
             }
@@ -389,6 +391,102 @@ public class PikApi {
         return chatId;
     }
 
+    // ===================== ГРУППЫ И ПРОЧТЕНИЕ =====================
+
+    // лимит кружка: запись в ChatActivity должна останавливать MediaRecorder по этому таймеру
+    public static final long CIRCLE_MAX_MS = 30000L;
+
+    public static String createGroup(String title, List<String> usernames) throws Exception {
+        if (title == null || title.trim().isEmpty()) throw new ApiError("Введите название группы");
+        if (usernames == null) usernames = new ArrayList<>();
+        JSONObject members = new JSONObject().put(myUid, true);
+        for (String raw : usernames) {
+            String un = raw == null ? "" : raw.trim().toLowerCase().replaceFirst("^@", "");
+            if (un.isEmpty() || un.equals(myUsername)) continue;
+            String uid = fsGet("usernames/" + un).optString("uid", "");
+            if (uid.isEmpty()) throw new ApiError("Пользователь @" + un + " не найден");
+            members.put(uid, true);
+        }
+        if (members.length() < 2) throw new ApiError("Добавьте хотя бы одного участника");
+        long now = System.currentTimeMillis();
+        String chatId = "gr_" + now;
+        fsSet("chats/" + chatId, new JSONObject()
+                .put("type", "group").put("title", title.trim()).put("adminId", myUid)
+                .put("members", members).put("createdAt", now).put("updatedAt", now));
+        java.util.Iterator<String> it = members.keys();
+        while (it.hasNext()) {
+            String uid = it.next();
+            fsSet("userChats/" + uid + "/chats/" + chatId, new JSONObject()
+                    .put("isGroup", true).put("otherUid", "").put("title", title.trim())
+                    .put("lastText", "").put("updatedAt", now).put("unread", 0));
+        }
+        return chatId;
+    }
+
+    public static void leaveGroup(String chatId) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId);
+        JSONObject members = f.optJSONObject("members");
+        if (members == null || !members.has(myUid)) throw new ApiError("Вы не участник этой группы");
+        members.remove(myUid);
+        if (members.length() == 0) {
+            fsDelete("chats/" + chatId);
+        } else {
+            fsSet("chats/" + chatId, new JSONObject().put("members", members));
+        }
+        fsDelete("userChats/" + myUid + "/chats/" + chatId);
+    }
+
+    public static class ChatMeta {
+        public String title = ""; public String avatar = ""; public String adminId = "";
+        public List<String> members = new ArrayList<>();
+    }
+
+    public static ChatMeta loadChatMeta(String chatId) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId);
+        ChatMeta m = new ChatMeta();
+        m.title = f.optString("title", "");
+        m.avatar = f.optString("avatar", "");
+        m.adminId = f.optString("adminId", "");
+        JSONObject members = f.optJSONObject("members");
+        if (members != null) {
+            java.util.Iterator<String> it = members.keys();
+            while (it.hasNext()) m.members.add(it.next());
+        }
+        return m;
+    }
+
+    /** Открыл чат: отметил всё прочитанным и погасил бейдж. */
+    public static void markMyRead(String chatId) throws Exception {
+        markChatRead(chatId, myUid, System.currentTimeMillis());
+        try {
+            fsSet("userChats/" + myUid + "/chats/" + chatId, new JSONObject().put("unread", 0));
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * До какого момента все собеседники прочитали чат: 0 — кто-то ещё не читал.
+     * Для галочек: createdAt сообщения <= peerReadTs — рисуем ✓✓.
+     */
+    public static long peerReadTs(String chatId) throws Exception {
+        if (chatId.startsWith("dm_")) {
+            String o = otherUidOf(chatId);
+            return o.isEmpty() ? 0 : chatReadAt(chatId, o);
+        }
+        JSONObject f = fsGet("chats/" + chatId);
+        JSONObject members = f.optJSONObject("members");
+        if (members == null) return 0;
+        long min = Long.MAX_VALUE;
+        java.util.Iterator<String> it = members.keys();
+        while (it.hasNext()) {
+            String uid = it.next();
+            if (uid.equals(myUid)) continue;
+            long r = f.optLong("read_" + uid, 0);
+            if (r <= 0) return 0;
+            if (r < min) min = r;
+        }
+        return min == Long.MAX_VALUE ? 0 : min;
+    }
+
     // ===================== СООБЩЕНИЯ =====================
 
     private static List<String> parseImages(JSONObject f) {
@@ -421,7 +519,8 @@ public class PikApi {
         MsgItem m = new MsgItem();
         m.id = id;
         m.senderId = f.optString("senderId", "");
-        m.senderName = cachedName(m.senderId);
+        m.senderName = f.optString("senderName", "");
+        if (m.senderName.isEmpty()) m.senderName = cachedName(m.senderId);
         m.avatar = cachedUserAvatar(m.senderId);
         m.text = f.optString("text", "");
         m.images = parseImages(f);
@@ -433,6 +532,8 @@ public class PikApi {
         m.video = f.optString("video", "");
         m.videoName = f.optString("videoName", "");
         m.videoThumb = f.optString("videoThumb", "");
+        m.circle = f.optString("circle", "");
+        m.circleThumb = f.optString("circleThumb", "");
         m.sticker = f.optString("sticker", "");
         m.pollQuestion = f.optString("pollQuestion", "");
         m.pollOptions = parsePollOptions(f);
@@ -547,15 +648,21 @@ public class PikApi {
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb) throws Exception {
-        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, video, videoName, videoThumb, "");
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, video, videoName, videoThumb, "", "", "");
     }
 
-    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео/стикер
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb, String sticker) throws Exception {
+        return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, video, videoName, videoThumb, sticker, "", "");
+    }
+
+    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео/стикер/кружок
+    // группы: рассылка lastText всем участникам с именем отправителя и +1 в unread
+    public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb, String sticker, String circle, String circleThumb) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
         boolean hasAudio = audio != null && !audio.isEmpty();
         boolean hasVideo = video != null && !video.isEmpty();
+        boolean hasCircle = circle != null && !circle.isEmpty();
         boolean hasSticker = sticker != null && !sticker.isEmpty();
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
@@ -571,7 +678,8 @@ public class PikApi {
         }
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
-                .put("text", text).put("senderId", myUid).put("createdAt", now);
+                .put("text", text).put("senderId", myUid)
+                .put("senderName", myName).put("createdAt", now);
         if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (hasVoice) fields.put("voice", voice);
@@ -579,6 +687,10 @@ public class PikApi {
         if (hasVideo) {
             fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
+        }
+        if (hasCircle) {
+            fields.put("circle", circle);
+            if (circleThumb != null && !circleThumb.isEmpty()) fields.put("circleThumb", circleThumb);
         }
         if (hasSticker) fields.put("sticker", sticker);
         if (hasPoll) {
@@ -596,49 +708,84 @@ public class PikApi {
         String previewTmp = text;
         if (previewTmp.isEmpty() && hasSticker) previewTmp = "Стикер";
         if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
+        if (previewTmp.isEmpty() && hasCircle) previewTmp = "Кружок";
         if (previewTmp.isEmpty() && hasVoice) previewTmp = "Голосовое сообщение";
         if (previewTmp.isEmpty() && hasVideo) previewTmp = "Видео";
         if (previewTmp.isEmpty() && hasAudio) previewTmp = "Аудио: " + (audioName == null || audioName.isEmpty() ? "файл" : audioName);
         if (previewTmp.isEmpty() && imgsArr.length() > 1) previewTmp = "Фото (" + imgsArr.length() + ")";
         if (previewTmp.isEmpty() && imgsArr.length() == 1) previewTmp = "Фото";
-        final String preview = previewTmp;
 
-        final String other = otherUidOf(chatId);
+        final String dmOther = chatId.startsWith("dm_") ? otherUidOf(chatId) : "";
+        final boolean isGroup = dmOther.isEmpty();
+        List<String> targets = new ArrayList<>();
+        if (isGroup) {
+            JSONObject f = fsGet("chats/" + chatId);
+            JSONObject members = f.optJSONObject("members");
+            if (members != null) {
+                java.util.Iterator<String> it = members.keys();
+                while (it.hasNext()) {
+                    String uid = it.next();
+                    if (!targets.contains(uid)) targets.add(uid);
+                }
+            }
+        } else if (!dmOther.isEmpty()) {
+            targets.add(dmOther);
+        }
+
+        final String preview = previewTmp;
+        final String senderPrefix = isGroup && myName != null && !myName.isEmpty() ? myName + ": " : "";
         final JSONObject myEntry = new JSONObject()
-                .put("otherUid", other).put("otherName", cachedName(other))
-                .put("otherAvatar", cachedUserAvatar(other))
-                .put("lastText", preview).put("updatedAt", now);
+                .put("lastText", preview).put("updatedAt", now).put("unread", 0);
+        if (!isGroup) {
+            myEntry.put("otherUid", dmOther)
+                   .put("otherName", cachedName(dmOther))
+                   .put("otherAvatar", cachedUserAvatar(dmOther));
+        }
+        final JSONObject chatUpdate = new JSONObject()
+                .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
+                .put("updatedAt", now);
 
         final JSONObject[] resp = new JSONObject[1];
-        final Exception[] err = new Exception[4];
+        final List<Exception> errs = java.util.Collections.synchronizedList(new ArrayList<Exception>());
+
         Thread t1 = new Thread(() -> {
-            try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { err[0] = e; }
+            try { resp[0] = fsPost("chats/" + chatId + "/messages", fields); } catch (Exception e) { errs.add(e); }
         });
         Thread t2 = new Thread(() -> {
-            try { fsSet("chats/" + chatId, new JSONObject()
-                    .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
-                    .put("updatedAt", now)); } catch (Exception e) { err[1] = e; }
+            try { fsSet("chats/" + chatId, chatUpdate); } catch (Exception e) { errs.add(e); }
         });
         Thread t3 = new Thread(() -> {
-            try { fsSet("userChats/" + myUid + "/chats/" + chatId, myEntry); } catch (Exception e) { err[2] = e; }
+            try { fsSet("userChats/" + myUid + "/chats/" + chatId, myEntry); } catch (Exception e) { errs.add(e); }
         });
-        Thread t4 = new Thread(() -> {
-            if (other.isEmpty()) return;
-            try {
-                fsSet("userChats/" + other + "/chats/" + chatId, new JSONObject()
-                        .put("otherUid", myUid).put("otherName", myName)
-                        .put("otherAvatar", myAvatar).put("lastText", preview).put("updatedAt", now));
-            } catch (Exception e) { err[3] = e; }
-        });
-        t1.start(); t2.start(); t3.start(); t4.start();
+        t1.start(); t2.start(); t3.start();
+
+        List<java.util.concurrent.Future<?>> futs = new ArrayList<>();
+        for (final String uid : targets) {
+            futs.add(pool.submit(() -> {
+                try {
+                    int unread = 0;
+                    try {
+                        unread = (int) fsGet("userChats/" + uid + "/chats/" + chatId).optLong("unread", 0);
+                    } catch (Exception ignored) {}
+                    JSONObject entry = new JSONObject()
+                            .put("otherUid", isGroup ? "" : myUid)
+                            .put("lastText", senderPrefix + preview)
+                            .put("updatedAt", now)
+                            .put("unread", unread + 1);
+                    if (!isGroup) {
+                        entry.put("otherName", myName).put("otherAvatar", myAvatar);
+                    }
+                    fsSet("userChats/" + uid + "/chats/" + chatId, entry);
+                } catch (Exception e) { errs.add(e); }
+            }));
+        }
         try { t1.join(); } catch (InterruptedException ignored) {}
         try { t2.join(); } catch (InterruptedException ignored) {}
         try { t3.join(); } catch (InterruptedException ignored) {}
-        try { t4.join(); } catch (InterruptedException ignored) {}
-        if (err[0] != null) throw err[0];
-        if (err[1] != null) throw err[1];
-        if (err[2] != null) throw err[2];
-        if (err[3] != null) throw err[3];
+        for (java.util.concurrent.Future<?> f : futs) {
+            try { f.get(); } catch (Exception ignored) {}
+        }
+        if (!errs.isEmpty()) throw errs.get(0);
         return resp[0] == null ? "" : resp[0].optString("id", "");
     }
 
