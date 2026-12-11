@@ -63,6 +63,7 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQ_CIRCLE = 403;
     private static final int REQ_STICKER_PICK = 501;
     private static final int REQ_NOTIF = 601;
+    private static final int REQ_GROUP_AVATAR = 602;
     private static final int MAX_PHOTOS = 6;
     // Firestore не принимает документ больше 1 МБ, поэтому файлы свыше ~600 КБ base64
     // уходят чанками в коллекцию files — лимит снова человеческий: 5 МБ
@@ -201,7 +202,7 @@ public class ChatActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
             }).start();
         } else {
-            // группа: название из документа чата, выход — длинный тап по заголовку
+            // группа: название из документа чата, меню — длинный тап по заголовку
             final String cid = chatId;
             new Thread(() -> {
                 try {
@@ -212,7 +213,7 @@ public class ChatActivity extends AppCompatActivity {
                     });
                 } catch (Exception ignored) {}
             }).start();
-            findViewById(R.id.tvChatTitle).setOnLongClickListener(v -> { confirmLeaveGroup(); return true; });
+            findViewById(R.id.tvChatTitle).setOnLongClickListener(v -> { showGroupMenu(); return true; });
         }
 
         btnAttach.setOnClickListener(v -> {
@@ -355,6 +356,68 @@ public class ChatActivity extends AppCompatActivity {
         i.putExtra("openUserId", otherUid);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(i);
+    }
+
+    // ===================== ГРУППЫ: МЕНЮ И НАСТРОЙКИ =====================
+
+    private void showGroupMenu() {
+        if (otherUid != null && !otherUid.isEmpty()) return;
+        final String cid = chatId;
+        new Thread(() -> {
+            try {
+                final PikApi.ChatMeta meta = PikApi.loadChatMeta(cid);
+                runOnUiThread(() -> new AlertDialog.Builder(ChatActivity.this)
+                        .setTitle(meta.title == null || meta.title.isEmpty() ? "Группа" : meta.title)
+                        .setItems(new CharSequence[]{"Настройки группы", "Выйти из группы"}, (d, which) -> {
+                            if (which == 0) showGroupSettingsDialog(meta.title);
+                            else confirmLeaveGroup();
+                        })
+                        .setNeutralButton("Отмена", null)
+                        .show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void showGroupSettingsDialog(final String currentTitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(40, 20, 40, 0);
+        final EditText etTitle = new EditText(this);
+        etTitle.setHint("Название группы");
+        etTitle.setText(currentTitle == null ? "" : currentTitle);
+        box.addView(etTitle);
+        Button btnPhoto = new Button(this);
+        btnPhoto.setText("Фото группы");
+        btnPhoto.setTextColor(0xFFFFFFFF);
+        btnPhoto.setBackgroundColor(WkTheme.accent());
+        btnPhoto.setOnClickListener(v -> startActivityForResult(
+                new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_GROUP_AVATAR));
+        box.addView(btnPhoto);
+        new AlertDialog.Builder(this)
+                .setTitle("Настройки группы")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    final String title = etTitle.getText().toString().trim();
+                    if (title.isEmpty()) {
+                        Toast.makeText(this, "Название не может быть пустым", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new Thread(() -> {
+                        try {
+                            PikApi.updateGroupInfo(chatId, title, null);
+                            runOnUiThread(() -> {
+                                Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show();
+                                ((TextView) findViewById(R.id.tvChatTitle)).setText(title);
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void confirmLeaveGroup() {
@@ -858,6 +921,7 @@ public class ChatActivity extends AppCompatActivity {
 
     private void showMsgMenu(final PikApi.MsgItem m) {
         List<String> items = new ArrayList<>();
+        items.add("Перевести…");
         items.add("Ответить");
         if (m.mine) items.add("Изменить");
         if (m.mine) items.add("Удалить");
@@ -865,11 +929,55 @@ public class ChatActivity extends AppCompatActivity {
                 .setTitle("Сообщение")
                 .setItems(items.toArray(new CharSequence[0]), (d, which) -> {
                     String what = items.get(which);
-                    if ("Ответить".equals(what)) setReply(m);
+                    if ("Перевести…".equals(what)) showTranslateMenu(m);
+                    else if ("Ответить".equals(what)) setReply(m);
                     else if ("Изменить".equals(what)) startEdit(m);
                     else confirmDelete(m);
                 })
                 .show();
+    }
+
+    // ===================== ПЕРЕВОД СООБЩЕНИЙ =====================
+
+    private static final String[] LANG_NAMES = {"Русский", "Английский", "Немецкий", "Французский",
+            "Испанский", "Итальянский", "Турецкий", "Китайский", "Японский", "Корейский", "Арабский"};
+    private static final String[] LANG_CODES = {"ru", "en", "de", "fr", "es", "it", "tr", "zh-CN", "ja", "ko", "ar"};
+
+    private void showTranslateMenu(final PikApi.MsgItem m) {
+        if (m.text == null || m.text.trim().isEmpty()) {
+            Toast.makeText(this, "Переводить нечего — в сообщении только вложения", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Перевести на")
+                .setItems(LANG_NAMES, (d, which) -> translateMsg(m, LANG_CODES[which], LANG_NAMES[which]))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void translateMsg(final PikApi.MsgItem m, final String code, final String langName) {
+        Toast.makeText(this, "Переводим…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                final String res = PikApi.translateText(m.text, code);
+                runOnUiThread(() -> {
+                    AlertDialog d = new AlertDialog.Builder(ChatActivity.this)
+                            .setTitle("Перевод (" + langName + ")")
+                            .setMessage(res == null || res.isEmpty() ? "(пустой ответ)" : res)
+                            .setPositiveButton("Закрыть", null)
+                            .show();
+                    d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(WkTheme.card()));
+                    int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+                    if (titleId != 0) {
+                        TextView t = d.findViewById(titleId);
+                        if (t != null) t.setTextColor(WkTheme.text());
+                    }
+                    d.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(WkTheme.link());
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "Ошибка перевода: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     @Override
@@ -1024,6 +1132,21 @@ public class ChatActivity extends AppCompatActivity {
             handleVideoPick(data.getData());
         } else if (requestCode == REQ_CIRCLE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             handleCirclePick(data.getData());
+        } else if (requestCode == REQ_GROUP_AVATAR && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try {
+                    String[] ft = PikApi.compressPost(this, uri);
+                    if (ft[1].isEmpty()) {
+                        runOnUiThread(() -> Toast.makeText(this, "Не удалось обработать картинку", Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+                    PikApi.updateGroupInfo(chatId, null, ft[1]);
+                    runOnUiThread(() -> Toast.makeText(this, "Фото группы обновлено", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Ошибка фото группы: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            }).start();
         } else if (requestCode == REQ_STICKER_PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
             handleStickerPick(data.getData());
         }
