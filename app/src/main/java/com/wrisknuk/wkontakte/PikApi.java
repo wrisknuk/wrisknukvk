@@ -28,24 +28,15 @@ import okhttp3.Response;
 
 public class PikApi {
 
-    // ==== FIRESTORE REST ====
     private static final String FS = "https://firestore.googleapis.com/v1/projects/wkontakt-55a00/databases/(default)/documents";
     private static final String FIREBASE_API_KEY = "AIzaSyC5zl8Q_Io7n8ZS5naBEKV5gJWK2QJvtR0";
     private static final String EMAIL_DOMAIN = "@wkontakt.app";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-
-    // Firestore не принимает документ больше 1 МБ, поэтому вложения свыше ~600 КБ base64
-    // уходят чанками в коллекцию files
     public static final int CHUNK_THRESHOLD = 600000;
-
-    // история чата грузится страницей: 50 сообщений — компромисс между полнотой и памятью
-    // (на слабых устройствах 100 сообщений с Base64-вложениями давили хип)
     private static final int MSG_PAGE = 50;
-
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
 
-    // ==== Сессия ====
     public static String idToken = "";
     public static String myUid = "";
     public static String myName = "";
@@ -57,7 +48,6 @@ public class PikApi {
         public ApiError(String m) { super(m); }
     }
 
-    // ==== Модели ====
     public static class ChatItem {
         public String id = ""; public String title = ""; public String avatar = "";
         public String lastText = ""; public String lastSender = ""; public long updatedAt = 0;
@@ -191,8 +181,6 @@ public class PikApi {
             if (chTaken.length() > 0) throw new ApiError("Юзернейм @" + un + " уже занят каналом");
         }
 
-        // почту в Auth меняем первой: если шаг упадёт, Firestore не тронут,
-        // и старый ник останется рабочим
         if (usernameChanged) changeAuthEmail(un);
 
         JSONObject upd = new JSONObject().put("name", n);
@@ -207,8 +195,6 @@ public class PikApi {
         userNames.put(myUid, myName);
     }
 
-    // логин идёт по username@wkontakt.app, значит при смене юзернейма
-    // надо менять и почту в Auth — иначе вход останется только по старому
     private static void changeAuthEmail(String newUsername) throws Exception {
         JSONObject body = new JSONObject()
                 .put("idToken", idToken)
@@ -340,16 +326,13 @@ public class PikApi {
         JSONObject uDoc = fsGet("usernames/" + username);
         String otherUid = uDoc.optString("uid", "");
         if (otherUid.isEmpty()) throw new ApiError("Пользователь @" + username + " не найден");
-
         String a = myUid.compareTo(otherUid) < 0 ? myUid : otherUid;
         String b = myUid.compareTo(otherUid) < 0 ? otherUid : myUid;
         String chatId = "dm_" + a + "_" + b;
         long now = System.currentTimeMillis();
-
         fsSet("chats/" + chatId, new JSONObject()
                 .put("members", new JSONObject().put(myUid, true).put(otherUid, true))
                 .put("updatedAt", now));
-
         List<Object[]> myChats = fsList("userChats/" + myUid + "/chats");
         List<String> dupIds = new ArrayList<>();
         for (Object[] d : myChats) {
@@ -362,7 +345,6 @@ public class PikApi {
             try { fsDelete("userChats/" + otherUid + "/chats/" + dupId); } catch (Exception ignored) {}
             try { fsDelete("chats/" + dupId); } catch (Exception ignored) {}
         }
-
         fsSet("userChats/" + myUid + "/chats/" + chatId, new JSONObject()
                 .put("otherUid", otherUid).put("otherName", cachedName(otherUid))
                 .put("otherAvatar", cachedUserAvatar(otherUid)).put("lastText", "").put("updatedAt", now));
@@ -475,27 +457,15 @@ public class PikApi {
         return a.equals(myUid) ? b : (b.equals(myUid) ? a : "");
     }
 
-    // ===================== ПРОЧИТАНО =====================
-    // Метки хранятся в документе чата как поля read_<uid> = время последнего
-    // прочитанного сообщения. fsSet с updateMask дописывает только это поле,
-    // не трогая lastMessage/updatedAt/members.
-
-    /** Отмечает, что uid прочитал все сообщения чата до момента at включительно. */
     public static void markChatRead(String chatId, String uid, long at) throws Exception {
         fsSet("chats/" + chatId, new JSONObject().put("read_" + uid, at));
     }
 
-    /** Метка прочтения uid в чате: 0 — метки ещё нет. */
     public static long chatReadAt(String chatId, String uid) throws Exception {
         JSONObject f = fsGet("chats/" + chatId);
         return f.optLong("read_" + uid, 0);
     }
 
-    /**
-     * Число непрочитанных сообщений в чате для uid.
-     * Если метки прочтения нет — считаем всё прочитанным (первый вход без горы бейджей).
-     * Загружает страницу сообщений чата — вызов дорогой, кешируйте результат в списке диалогов.
-     */
     public static int unreadCount(String chatId, String uid) throws Exception {
         long myRead = chatReadAt(chatId, uid);
         if (myRead <= 0) return 0;
@@ -510,7 +480,7 @@ public class PikApi {
     public static void sendMessage(String chatId, String text, String image) throws Exception {
         List<String> imgs = new ArrayList<>();
         if (image != null && !image.isEmpty()) imgs.add(image);
-        sendMessage(chatId, text, imgs, null, null, null, null, null, "", "", "", "");
+        return sendMessage(chatId, text, imgs, null, null, null);
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
@@ -533,7 +503,6 @@ public class PikApi {
         return sendMessage(chatId, text, images, voice, audio, audioName, pollQuestion, pollOptions, replyToId, replyToText, replyToName, thumb, video, videoName, videoThumb, "");
     }
 
-    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео/стикер
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyToId, String replyToText, String replyToName, String thumb, String video, String videoName, String videoThumb, String sticker) throws Exception {
         if (text == null) text = "";
         boolean hasVoice = voice != null && !voice.isEmpty();
@@ -575,7 +544,6 @@ public class PikApi {
             fields.put("replyToId", replyToId).put("replyToText", rt)
                   .put("replyToName", replyToName == null ? "" : replyToName);
         }
-
         String previewTmp = text;
         if (previewTmp.isEmpty() && hasSticker) previewTmp = "Стикер";
         if (previewTmp.isEmpty() && hasPoll) previewTmp = "📊 " + pollQuestion;
@@ -585,13 +553,11 @@ public class PikApi {
         if (previewTmp.isEmpty() && imgsArr.length() > 1) previewTmp = "Фото (" + imgsArr.length() + ")";
         if (previewTmp.isEmpty() && imgsArr.length() == 1) previewTmp = "Фото";
         final String preview = previewTmp;
-
         final String other = otherUidOf(chatId);
         final JSONObject myEntry = new JSONObject()
                 .put("otherUid", other).put("otherName", cachedName(other))
                 .put("otherAvatar", cachedUserAvatar(other))
                 .put("lastText", preview).put("updatedAt", now);
-
         final JSONObject[] resp = new JSONObject[1];
         final Exception[] err = new Exception[4];
         Thread t1 = new Thread(() -> {
@@ -682,7 +648,6 @@ public class PikApi {
     }
 
     // ===================== ОПРОСЫ =====================
-    // Документ pollVotes/{scopeId}__{msgId}: {scopeId, msgId, votes: {uid: вариант}}
 
     private static String pollDocId(String scopeId, String msgId) { return scopeId + "__" + msgId; }
     private static String reactDocId(String scopeId, String msgId) { return scopeId + "__" + msgId; }
@@ -774,7 +739,6 @@ public class PikApi {
     }
 
     // ===================== РЕАКЦИИ =====================
-    // Документ reactions/{scopeId}__{postId}: {scopeId, postId, emoji: {emoji: {uid: true}}}
 
     public static Map<String, ReactionInfo> loadAllReactions(String scopeId) throws Exception {
         JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
@@ -851,10 +815,6 @@ public class PikApi {
     }
 
     // ===================== СТИКЕРЫ =====================
-    // Паки юзера: users/{uid}/stickerPacks/{packId}: {name, stickers, public, ownerId, ownerName, updatedAt}
-    // Лимиты защищают документ от 1 МБ: 24 стикера на пак, 10 паков на юзера.
-    // Общие паки: флаг public=true — видны всем через выборку по подколлекциям (fsQueryGroup).
-    // «Установить копию» перекачивает стикеры в свой пак: свои копии данных, чужое удаление не ломает твои стикеры.
 
     public static final int MAX_STICKERS_PER_PACK = 24;
     public static final int MAX_STICKER_PACKS = 10;
@@ -928,12 +888,10 @@ public class PikApi {
         saveStickerPackData(packId, name, stickers);
     }
 
-    // только поле public: маска updateMask не трогает name/stickers/ownerId
     public static void setStickerPackPublic(String packId, boolean makePublic) throws Exception {
         fsSet("users/" + myUid + "/stickerPacks/" + packId, new JSONObject().put("public", makePublic));
     }
 
-    // все общие паки всех юзеров: collection group query по подколлекции stickerPacks
     public static List<StickerPackItem> loadPublicStickerPacks() throws Exception {
         JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
                 .put("field", new JSONObject().put("fieldPath", "public"))
@@ -941,8 +899,7 @@ public class PikApi {
         List<Object[]> docs = fsQueryGroup("stickerPacks", where, 100);
         List<StickerPackItem> out = new ArrayList<>();
         for (Object[] d : docs) {
-            String name = (String) d[0];
-            // name = .../documents/users/{uid}/stickerPacks/{packId}
+            String name = (String) d;
             String ownerUid = "";
             try {
                 String pathAfter = name.contains("/documents/")
@@ -958,7 +915,6 @@ public class PikApi {
         return out;
     }
 
-    // установка копии общего пака себе: каждая картинка перекачивается в собственные данные
     public static String installPublicPack(StickerPackItem src, String newName) throws Exception {
         String id = createStickerPack(newName);
         List<String> copied = new ArrayList<>();
@@ -1067,7 +1023,6 @@ public class PikApi {
         while (it.hasNext()) ids.add(it.next());
         Collections.sort(ids, Collections.reverseOrder());
         if (ids.size() > 50) ids = ids.subList(0, 50);
-
         final Map<String, JSONObject> raw = new HashMap<>();
         final Object lock = new Object();
         List<java.util.concurrent.Future<?>> fs = new ArrayList<>();
@@ -1096,7 +1051,6 @@ public class PikApi {
         try {
             JSONObject idx = fsGet("userPosts/" + myUid);
             if (idx.has(postId)) {
-                // с updateMask поле из документа удаляется записью null, а не отсутствием в теле
                 idx.put(postId, JSONObject.NULL);
                 fsSet("userPosts/" + myUid, idx);
             }
@@ -1214,18 +1168,9 @@ public class PikApi {
         fsSet("channels/" + channelId, new JSONObject().put("subscribers", subs));
     }
 
-    // ===================== НИКИ И НАСТРОЙКИ КАНАЛОВ =====================
-
-    public static boolean isHandleTaken(String handle) throws Exception {
-        handle = handle.trim().toLowerCase();
-        if (fsGet("usernames/" + handle).length() > 0) return true;
-        return fsGet("channelHandles/" + handle).length() > 0;
-    }
-
     public static void validateHandle(String handle) throws Exception {
         if (handle == null || !handle.matches("^[a-z][a-z0-9_]{2,31}$"))
             throw new ApiError("Ник: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
-        if (isHandleTaken(handle)) throw new ApiError("Ник @" + handle + " уже занят");
     }
 
     public static String createChannel(String name, String about, String handle) throws Exception {
@@ -1250,7 +1195,7 @@ public class PikApi {
     }
 
     public static void updateChannelHandle(String channelId, String handle) throws Exception {
-        String h = (handle == null) ? "" : handle.trim().toLowerCase();
+        String h = (handle == null) ? "" : handle.trim().toLowerCase().replaceFirst("^@", "");
         JSONObject ch = fsGet("channels/" + channelId);
         if (!myUid.equals(ch.optString("adminId", ""))) throw new ApiError("Только владелец может менять ник канала");
         String old = ch.optString("handle", "");
@@ -1350,7 +1295,6 @@ public class PikApi {
         channelAvatars.put(channelId, chAvatar);
         List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30);
         if (docs.isEmpty()) {
-            // Миграция из RTDB могла положить посты полем-картой внутри документа, а не подколлекцией.
             try {
                 JSONObject parent = fsGet("channelPosts/" + channelId);
                 JSONObject postsMap = parent.optJSONObject("posts");
@@ -1406,9 +1350,7 @@ public class PikApi {
         try { fsDelete("posts/" + postId); } catch (Exception ignored) {}
     }
 
-    // ===================== БОЛЬШИЕ ФАЙЛЫ ЧАНКАМИ =====================
-    // Firestore не принимает документ больше 1 МБ, поэтому файл режется на куски
-    // по 500 КБ в коллекцию files/{id}/chunks/{n}. В поле сообщения остаётся метка "chunk:id".
+    // ===================== БОЛЬШИЕ ФАЙЛЫ =====================
 
     public static String uploadFile(String b64) throws Exception {
         if (b64 == null || b64.isEmpty()) throw new ApiError("Пустой файл");
@@ -1451,7 +1393,6 @@ public class PikApi {
         return sb.toString();
     }
 
-    // Универсально: принимает либо обычный base64, либо метку "chunk:id", возвращает base64
     public static String resolveMedia(String s) throws Exception {
         if (s == null) return "";
         if (s.startsWith("chunk:")) return loadFileData(s.substring(6));
@@ -1473,7 +1414,7 @@ public class PikApi {
         }).start();
     }
 
-    // ===================== ВРЕМЯ И ДАТА =====================
+    // ===================== ВРЕМЯ =====================
 
     public static String formatStamp(long ts) {
         if (ts <= 0) return "";
@@ -1535,7 +1476,6 @@ public class PikApi {
         }
     }
 
-    // стикер: маленький квадрат до 180px, PNG сохраняет прозрачность (у JPEG её нет)
     public static String compressSticker(Context ctx, Uri uri) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -1567,8 +1507,6 @@ public class PikApi {
         return decodeBase64ImageScaled(b64, 0);
     }
 
-    // декод с уменьшением до maxDim по большей стороне. maxDim = 0 — как есть.
-    // Экономит в 4–9 раз памяти: битмап 720px вместо 2160px — это разница между ~2.7 МБ и ~25 МБ.
     public static Bitmap decodeBase64ImageScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
         try {
@@ -1588,7 +1526,7 @@ public class PikApi {
         }
     }
 
-    // ===================== FIRESTORE СЕТЬ И КОНВЕРТЕРЫ =====================
+    // ===================== FIRESTORE СЕТЬ =====================
 
     private static Object toFs(Object v) throws Exception {
         if (v == null || v == JSONObject.NULL) return new JSONObject().put("nullValue", JSONObject.NULL);
@@ -1625,8 +1563,8 @@ public class PikApi {
         if (o.has("nullValue")) return null;
         if (o.has("mapValue")) {
             JSONObject inner = o.optJSONObject("mapValue");
-            JSONObject fields = inner == null ? null : inner.optJSONObject("fields");
-            return fieldsToPlain(fields == null ? new JSONObject() : fields);
+            JSONObject fields = inner == null ? new JSONObject() : inner.optJSONObject("fields");
+            return fieldsToPlain(fields);
         }
         if (o.has("arrayValue")) {
             JSONObject inner = o.optJSONObject("arrayValue");
@@ -1672,8 +1610,6 @@ public class PikApi {
         return fields == null ? new JSONObject() : fieldsToPlain(fields);
     }
 
-    // PATCH с updateMask: меняем только перечисленные поля, остальное в документе сохраняется.
-    // Без маски Firestore заменяет документ целиком — так терялись adminId каналов и подписчики.
     private static void fsSet(String path, JSONObject plain) throws Exception {
         JSONObject body = new JSONObject().put("fields", plainToFields(plain));
         StringBuilder mask = new StringBuilder();
@@ -1734,7 +1670,6 @@ public class PikApi {
         return fsQueryInternal(parentPath, collectionId, false, where, orderByField, direction, limit);
     }
 
-    // collection group query: все подколлекции с этим именем у всех документов (для общих паков)
     private static List<Object[]> fsQueryGroup(String collectionId, JSONObject where, int limit) throws Exception {
         return fsQueryInternal("", collectionId, true, where, null, null, limit);
     }
@@ -1750,9 +1685,9 @@ public class PikApi {
                     .put("direction", direction)));
         }
         if (limit > 0) q.put("limit", limit);
-        String url = FS + (parentPath.isEmpty() ? "" : "/" + parentPath) + ":runQuery";
+        Request r = req(FS + (parentPath.isEmpty() ? "" : "/" + parentPath) + ":runQuery");
         JSONObject body = new JSONObject().put("structuredQuery", q);
-        Request r = req(url).post(RequestBody.create(JSON, body.toString())).build();
+        r = r.post(RequestBody.create(JSON, body.toString())).build();
         Response resp = http.newCall(r).execute();
         String s = resp.body() == null ? "" : resp.body().string();
         if (!resp.isSuccessful()) throw new ApiError(extractError(s));
