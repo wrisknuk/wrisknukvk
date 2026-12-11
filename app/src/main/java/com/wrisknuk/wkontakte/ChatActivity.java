@@ -101,9 +101,6 @@ public class ChatActivity extends AppCompatActivity {
     private boolean fullLoaded = false;
 
     // ==== кеш битмапов: лимит в байтах, сам выкидывает старое ====
-    // 1/8 памяти приложения: на устройстве с хипом 64 МБ это ~8 МБ под картинки —
-    // ровно столько, сколько безопасно для 1 ГБ ОЗУ. Выселенные битмапы НЕ рециклим:
-    // view ещё может их держать, приберёт GC.
     private final LruCache<String, Bitmap> bmpCache = new LruCache<String, Bitmap>(cacheMaxBytes()) {
         @Override protected int sizeOf(String key, Bitmap b) { return b.getByteCount(); }
     };
@@ -244,8 +241,6 @@ public class ChatActivity extends AppCompatActivity {
 
     // ===================== ПАМЯТЬ =====================
 
-    // декод base64 сразу с уменьшением до maxDim: вместо битмапа 720x960 (~2.7 МБ)
-    // получаем битмап нужного размера — в 4–9 раз меньше памяти
     private static Bitmap decodeScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
         try {
@@ -272,7 +267,6 @@ public class ChatActivity extends AppCompatActivity {
 
     // ===================== ТЕМА =====================
 
-    // маленький помощник: красим элемент, если он есть; поломка одного не рушит остальные
     private void paint(View v, int bg, Integer fg) {
         if (v == null) return;
         try { v.setBackgroundColor(bg); } catch (Exception ignored) {}
@@ -283,7 +277,6 @@ public class ChatActivity extends AppCompatActivity {
     private void applyChatTheme() {
         applyWallpaper();
 
-        // каждый элемент красим отдельно
         paint(findViewById(R.id.btnBack), WkTheme.accent(), 0xFFFFFFFF);
         paint(findViewById(R.id.btnReloadChat), WkTheme.accent(), 0xFFFFFFFF);
         paint(findViewById(R.id.tvChatTitle), WkTheme.accent(), 0xFFFFFFFF);
@@ -297,8 +290,7 @@ public class ChatActivity extends AppCompatActivity {
         paint(tvStickerPackName, WkTheme.card(), WkTheme.text());
     }
 
-    // обои чата: одна картинка растягивается на весь экран (centerCrop) —
-    // никаких тайлов и повторов. Если обоев нет — сплошной цвет темы.
+    // обои чата: одна картинка растягивается на весь экран (centerCrop)
     private void applyWallpaper() {
         try {
             android.view.ViewGroup content = (android.view.ViewGroup)
@@ -309,17 +301,14 @@ public class ChatActivity extends AppCompatActivity {
                 content.setBackground(new android.graphics.drawable.ColorDrawable(WkTheme.bg()));
                 return;
             }
-            // размеры content известны только после layout — рисуем через post
             content.post(() -> {
                 try {
                     if (content.getWidth() == 0 || content.getHeight() == 0) return;
-                    // масштаб по большей стороне: картинка накрывает экран целиком
                     float scale = Math.max(
                             (float) content.getWidth() / w.getWidth(),
                             (float) content.getHeight() / w.getHeight());
                     Matrix m = new Matrix();
                     m.setScale(scale, scale);
-                    // центрируем, чтобы crop съел края поровну
                     float dx = (content.getWidth() - w.getWidth() * scale) / 2f;
                     float dy = (content.getHeight() - w.getHeight() * scale) / 2f;
                     m.postTranslate(dx, dy);
@@ -386,7 +375,6 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
-    // распаковка чанковых стикеров текущего пака в фоне, чтобы грид не тормозил UI
     private void refreshPackUi() {
         PikApi.StickerPackItem pack = displayedPack();
         if (pack == null) {
@@ -478,7 +466,6 @@ public class ChatActivity extends AppCompatActivity {
             items.add(mark + p.name + " (" + p.stickers.size() + ")" + (p.isPublic ? " 🌐" : ""));
             ownIdx.add(i);
         }
-        // индексы служебных пунктов считаем заранее и делаем final — лямбда их читает
         final int createAt = items.size();
         items.add("＋ Создать новый пак");
         final int deleteAt;
@@ -503,7 +490,6 @@ public class ChatActivity extends AppCompatActivity {
                     if (which == deleteAt) { confirmDeletePack(); return; }
                     if (which == toggleAt) { togglePackPublic(); return; }
                     if (which == publicAt) { showPublicMenu(); return; }
-                    // иначе — выбор своего пака
                     if (which < ownIdx.size()) {
                         currentPackIdx = ownIdx.get(which);
                         viewingPublicIdx = -1;
@@ -910,7 +896,6 @@ public class ChatActivity extends AppCompatActivity {
         stopPlayback();
         new Thread(() -> {
             try {
-                // b64 может быть обычным base64 или меткой "chunk:id" — resolveMedia разбирает оба случая
                 final String data = PikApi.resolveMedia(b64);
                 byte[] d = Base64.decode(data, Base64.DEFAULT);
                 String ext = ".mp3";
@@ -1113,9 +1098,9 @@ public class ChatActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        WkNotifier.cancel(this, chatId); // зашли в чат — висящее уведомление гасим
+        WkNotifier.cancel(this, chatId);
         applyChatTheme();
-        postUpdate(); // перерисовать пузыри с новыми цветами
+        postUpdate();
         refreshMessages();
         handler.postDelayed(poller, 4000);
     }
@@ -1129,7 +1114,6 @@ public class ChatActivity extends AppCompatActivity {
         refreshMessages();
     }
 
-    // подгрузка голосов опроса (фоновый поток, дёшево — килобайты)
     private void fillPollDataIfNeeded(List<PikApi.MsgItem> list) {
         for (PikApi.MsgItem m : list) {
             if (m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollCounts.isEmpty()) {
@@ -1141,7 +1125,6 @@ public class ChatActivity extends AppCompatActivity {
         }
     }
 
-    // resolve чанковых стикеров сообщений: декодим в bmpCache, повторный вызов бесплатный
     private void resolveStickersIfNeeded(List<PikApi.MsgItem> list) {
         for (PikApi.MsgItem m : list) {
             if (m.sticker == null || m.sticker.isEmpty()) continue;
@@ -1177,7 +1160,8 @@ public class ChatActivity extends AppCompatActivity {
             int newCount = adapter.getCount();
             if (newCount == 0) return;
 
-            if (!firstLoadDone || wasAtBottom) {
+            boolean atBottomNow = !firstLoadDone || wasAtBottom;
+            if (atBottomNow) {
                 lvMessages.setSelection(newCount - 1);
                 firstLoadDone = true;
             } else {
@@ -1185,8 +1169,9 @@ public class ChatActivity extends AppCompatActivity {
                 else lvMessages.setSelection(newCount - 1);
             }
 
-            // отметка «прочитано»: пользователь видит низ чата — фиксируем время последнего сообщения
-            if (wasAtBottom && !snapshot.isEmpty() && otherUid != null && !otherUid.isEmpty()) {
+            // отметка «прочитано»: первый показ тоже считается просмотром низа,
+            // иначе открытие чата не отмечало ничего как прочитанное
+            if (atBottomNow && !snapshot.isEmpty() && otherUid != null && !otherUid.isEmpty()) {
                 final long lastAt = snapshot.get(snapshot.size() - 1).createdAt;
                 if (lastAt > myMarkedReadAt) {
                     myMarkedReadAt = lastAt;
@@ -1232,8 +1217,8 @@ public class ChatActivity extends AppCompatActivity {
                         }
                     } catch (Exception ignored) {}
                 }
-                if (up == lastUpdatedAt) return; // ничего не изменилось — ни одного тяжёлого запроса
-                // удалённые сообщения вычисляем по списку ключей (это килобайты, не мегабайты)
+                if (up == lastUpdatedAt) return;
+                // удалённые сообщения вычисляем по списку ключей
                 try {
                     Set<String> remote = new HashSet<>(PikApi.loadMessageIds(chatId));
                     boolean removed = false;
@@ -1250,9 +1235,16 @@ public class ChatActivity extends AppCompatActivity {
                 boolean added = false;
                 synchronized (messages) {
                     for (PikApi.MsgItem m : fresh) {
-                        boolean exists = false;
-                        for (PikApi.MsgItem old : messages) if (old.id.equals(m.id)) { exists = true; break; }
-                        if (!exists) { messages.add(m); added = true; }
+                        PikApi.MsgItem match = null;
+                        for (PikApi.MsgItem old : messages) if (old.id.equals(m.id)) { match = old; break; }
+                        if (match != null) {
+                            // локальная копия создана до ответа сервера — синхронизируем серверное время,
+                            // иначе галочки врут: серверное createdAt чуть меньше локального
+                            if (match.createdAt != m.createdAt) { match.createdAt = m.createdAt; added = true; }
+                        } else {
+                            messages.add(m);
+                            added = true;
+                        }
                     }
                     if (!fresh.isEmpty()) {
                         String newLast = fresh.get(fresh.size() - 1).id;
@@ -1321,7 +1313,6 @@ public class ChatActivity extends AppCompatActivity {
         sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions, replyId, replyText, replyName, thumb, video, videoName, videoThumb, "");
     }
 
-    // полная отправка: текст/фото/голос/аудио/опрос/ответ/видео/стикер — с мгновенным локальным появлением
     private void sendOut(String text, List<String> imgs, String voice, String audio, String audioName, String pollQuestion, List<String> pollOptions, String replyId, String replyText, String replyName, String thumb, String video, String videoName, String videoThumb, String sticker) {
         new Thread(() -> {
             try {
@@ -1419,7 +1410,6 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
-    // просмотр полного фото: декод по размеру экрана, а не «как есть»
     private void showFullImage(String b64) {
         if (b64 == null || b64.isEmpty()) return;
         int maxDim = Math.max(getResources().getDisplayMetrics().widthPixels,
@@ -1434,8 +1424,6 @@ public class ChatActivity extends AppCompatActivity {
 
     // ===================== ПРОСМОТР ВИДЕО =====================
 
-    // видео (в том числе чанками) декодируется во временный файл кеша и играет через VideoView;
-    // чанки скачиваются в фоне через resolveMedia, файл кеша система чистит сама
     private void playVideoDialog(final PikApi.MsgItem m) {
         if (m.video == null || m.video.isEmpty()) return;
         Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
@@ -1476,7 +1464,7 @@ public class ChatActivity extends AppCompatActivity {
             LinearLayout outer = new LinearLayout(ChatActivity.this);
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(16, 4, 16, 4);
-            outer.setBackgroundColor(0x00000000); // прозрачный — сквозь него видны обои/цвет темы
+            outer.setBackgroundColor(0x00000000);
 
             LinearLayout row = new LinearLayout(ChatActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1491,9 +1479,11 @@ public class ChatActivity extends AppCompatActivity {
 
             TextView tvSender = new TextView(ChatActivity.this);
             String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
-            // галочки прочтения на своих сообщениях: ✓ — отправлено, ✓✓ — собеседник прочитал
+            // галочки прочтения на своих сообщениях: ✓ — отправлено, ✓✓ — собеседник прочитал.
+            // Допуск 3 секунды: метка прочтения пишется по сообщению, которое человек видел на экране,
+            // а серверное createdAt чуть меньше локального — без допуска галочка вечно одинарная
             String ticks = "";
-            if (m.mine) ticks = (m.createdAt <= otherReadAt) ? "  ✓✓" : "  ✓";
+            if (m.mine) ticks = (m.createdAt <= otherReadAt + 3000) ? "  ✓✓" : "  ✓";
             tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt) + ticks);
             tvSender.setTextColor(WkTheme.link()); tvSender.setTextSize(12);
             bubble.addView(tvSender);
