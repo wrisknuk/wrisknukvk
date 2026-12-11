@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
@@ -59,6 +60,7 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQ_MIC = 301;
     private static final int REQ_AUDIO = 401;
     private static final int REQ_VIDEO = 402;
+    private static final int REQ_CIRCLE = 403;
     private static final int REQ_STICKER_PICK = 501;
     private static final int REQ_NOTIF = 601;
     private static final int MAX_PHOTOS = 6;
@@ -66,6 +68,8 @@ public class ChatActivity extends AppCompatActivity {
     // уходят чанками в коллекцию files — лимит снова человеческий: 5 МБ
     private static final long MAX_AUDIO_BYTES = 5L * 1024 * 1024;
     private static final long MAX_VIDEO_BYTES = 5L * 1024 * 1024;
+    // кружок до 30 сек: 10 МБ хватает с запасом даже на среднюю камеру
+    private static final long MAX_CIRCLE_BYTES = 10L * 1024 * 1024;
     private static final int CHUNK_THRESHOLD = 600000; // символов base64
 
     private String chatId;
@@ -118,11 +122,11 @@ public class ChatActivity extends AppCompatActivity {
     // стикеры, чей resolveMedia уже запущен (чтобы не качать повторно)
     private final Set<String> pendingStickerResolves = new HashSet<>();
 
-    // профиль собеседника из шапки
+    // профиль собеседника из шапки (для групп пусто)
     private String otherUid = "";
 
     // ==== прочитано ====
-    private long otherReadAt = 0;   // до какого времени собеседник всё прочитал (для галочек)
+    private long otherReadAt = 0;   // до какого времени все собеседники всё прочитали (для галочек)
     private long myMarkedReadAt = 0; // до какого времени мы уже отметились как прочитавшие
 
     // запись голоса
@@ -178,7 +182,6 @@ public class ChatActivity extends AppCompatActivity {
                     new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
         }
 
-        // тап по имени или аватару в шапке — профиль собеседника
         final ImageView ivChatAvatar = findViewById(R.id.ivChatAvatar);
         otherUid = otherUidFrom(chatId);
         View.OnClickListener openProfile = v -> openOtherProfile();
@@ -197,6 +200,19 @@ public class ChatActivity extends AppCompatActivity {
                     });
                 } catch (Exception ignored) {}
             }).start();
+        } else {
+            // группа: название из документа чата, выход — длинный тап по заголовку
+            final String cid = chatId;
+            new Thread(() -> {
+                try {
+                    final PikApi.ChatMeta meta = PikApi.loadChatMeta(cid);
+                    runOnUiThread(() -> {
+                        if (meta.title != null && !meta.title.isEmpty())
+                            ((TextView) findViewById(R.id.tvChatTitle)).setText(meta.title);
+                    });
+                } catch (Exception ignored) {}
+            }).start();
+            findViewById(R.id.tvChatTitle).setOnLongClickListener(v -> { confirmLeaveGroup(); return true; });
         }
 
         btnAttach.setOnClickListener(v -> {
@@ -339,6 +355,25 @@ public class ChatActivity extends AppCompatActivity {
         i.putExtra("openUserId", otherUid);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(i);
+    }
+
+    private void confirmLeaveGroup() {
+        if (otherUid != null && !otherUid.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Группа")
+                .setMessage("Выйти из группы?")
+                .setPositiveButton("Выйти", (d, w) -> {
+                    new Thread(() -> {
+                        try {
+                            PikApi.leaveGroup(chatId);
+                            runOnUiThread(this::finish);
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private PikApi.StickerPackItem displayedPack() {
@@ -670,6 +705,7 @@ public class ChatActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("Прикрепить")
                 .setItems(new CharSequence[]{
+                        "Кружок (до 30 сек)",
                         "Фото (до " + MAX_PHOTOS + ")",
                         "Аудио (до 5 МБ)",
                         "Видео (до 5 МБ)",
@@ -678,17 +714,19 @@ public class ChatActivity extends AppCompatActivity {
                         "Стикеры"
                 }, (d, which) -> {
                     if (which == 0) {
+                        pickCircle();
+                    } else if (which == 1) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("image/*");
                         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                         startActivityForResult(Intent.createChooser(intent, "Выберите фото (до 6)"), REQ_CHAT_PHOTO);
-                    } else if (which == 1) {
+                    } else if (which == 2) {
                         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                         intent.setType("audio/*");
                         startActivityForResult(Intent.createChooser(intent, "Выберите аудио (до 5 МБ)"), REQ_AUDIO);
-                    } else if (which == 2) {
-                        pickVideo();
                     } else if (which == 3) {
+                        pickVideo();
+                    } else if (which == 4) {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED) {
                             startRecording();
@@ -696,13 +734,23 @@ public class ChatActivity extends AppCompatActivity {
                             ActivityCompat.requestPermissions(this,
                                     new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                         }
-                    } else if (which == 4) {
+                    } else if (which == 5) {
                         showPollDialog();
                     } else {
                         toggleStickerPanel();
                     }
                 })
                 .show();
+    }
+
+    // кружок: системная камера, лимит 30 сек, просим фронтальную
+    private void pickCircle() {
+        Intent i = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+        i.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 30);
+        i.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0); // низкое качество — меньше вес
+        i.putExtra("android.intent.extras.CAMERA_FACING", 1);
+        i.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+        startActivityForResult(i, REQ_CIRCLE);
     }
 
     private void pickVideo() {
@@ -770,6 +818,7 @@ public class ChatActivity extends AppCompatActivity {
     private static String snippetOf(PikApi.MsgItem m) {
         if (m.text != null && !m.text.isEmpty()) return m.text;
         if (m.sticker != null && !m.sticker.isEmpty()) return "Стикер";
+        if (m.circle != null && !m.circle.isEmpty()) return "Кружок";
         if (m.pollQuestion != null && !m.pollQuestion.isEmpty()) return "📊 " + m.pollQuestion;
         if (m.voice != null && !m.voice.isEmpty()) return "Голосовое сообщение";
         if (m.video != null && !m.video.isEmpty()) return "Видео";
@@ -973,6 +1022,8 @@ public class ChatActivity extends AppCompatActivity {
             handleAudioPick(data.getData());
         } else if (requestCode == REQ_VIDEO && resultCode == RESULT_OK && data != null && data.getData() != null) {
             handleVideoPick(data.getData());
+        } else if (requestCode == REQ_CIRCLE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            handleCirclePick(data.getData());
         } else if (requestCode == REQ_STICKER_PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
             handleStickerPick(data.getData());
         }
@@ -1095,6 +1146,100 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
+    // кружок: читаем файл, квадратный стоп-кадр 360px, чанковая загрузка если нужно
+    private void handleCirclePick(final Uri uri) {
+        new Thread(() -> {
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) return;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                long total = 0;
+                boolean tooBig = false;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_CIRCLE_BYTES) { tooBig = true; break; }
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                if (tooBig) {
+                    runOnUiThread(() -> Toast.makeText(this, "Кружок слишком большой — снимите заново", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                String thumb = "";
+                try {
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    mmr.setDataSource(this, uri);
+                    Bitmap frame = mmr.getFrameAtTime(0);
+                    mmr.release();
+                    if (frame != null) {
+                        // квадратный кроп по центру — так кружок выглядит как кружок
+                        if (frame.getWidth() > frame.getHeight()) {
+                            frame = Bitmap.createBitmap(frame,
+                                    (frame.getWidth() - frame.getHeight()) / 2, 0,
+                                    frame.getHeight(), frame.getHeight());
+                        }
+                        if (frame.getWidth() > 360) frame = Bitmap.createScaledBitmap(frame, 360, 360, true);
+                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
+                        frame.compress(Bitmap.CompressFormat.JPEG, 60, tb);
+                        thumb = Base64.encodeToString(tb.toByteArray(), Base64.DEFAULT);
+                    }
+                } catch (Exception ignored) {}
+                final String th = thumb;
+                String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
+                final String c = (b64.length() > CHUNK_THRESHOLD) ? "chunk:" + PikApi.uploadFile(b64) : b64;
+                runOnUiThread(() -> sendCircle(c, th));
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка кружка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void sendCircle(final String circle, final String circleThumb) {
+        final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
+        cancelBar();
+        new Thread(() -> {
+            try {
+                String key = PikApi.sendMessage(chatId, "", null, null, null, null, null, null,
+                        rid, rtx, rnm, "", null, null, null, "", circle, circleThumb);
+                PikApi.MsgItem local = new PikApi.MsgItem();
+                local.id = key;
+                local.senderId = PikApi.myUid;
+                local.senderName = PikApi.myName;
+                local.circle = circle;
+                local.circleThumb = circleThumb;
+                local.replyToId = rid;
+                local.replyToText = rtx;
+                local.replyToName = rnm;
+                local.createdAt = System.currentTimeMillis();
+                local.mine = true;
+                synchronized (messages) {
+                    boolean exists = false;
+                    for (PikApi.MsgItem mm : messages) if (mm.id.equals(key)) { exists = true; break; }
+                    if (!exists && key != null && !key.isEmpty()) {
+                        messages.add(local);
+                        Collections.sort(messages, (a, b) -> Long.compare(a.createdAt, b.createdAt));
+                        if (lastKey == null || key.compareTo(lastKey) > 0) lastKey = key;
+                    }
+                }
+                lastUpdatedAt = System.currentTimeMillis();
+                postUpdate();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    // проигрывание кружка тем же плеером, что и видео
+    private void playCircle(final PikApi.MsgItem m) {
+        PikApi.MsgItem fake = new PikApi.MsgItem();
+        fake.id = m.id;
+        fake.video = m.circle;
+        fake.videoName = "Кружок";
+        playVideoDialog(fake);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -1143,6 +1288,41 @@ public class ChatActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
             }).start();
         }
+        // кружки из чанков тоже докачиваем в фоне
+        for (PikApi.MsgItem m : list) {
+            if (m.circle == null || m.circle.isEmpty()) continue;
+            if (!m.circle.startsWith("chunk:")) continue;
+            String key = "cr_" + m.id;
+            if (bmpCache.get(key) != null || pendingStickerResolves.contains(key)) continue;
+            pendingStickerResolves.add(key);
+            final String ref = m.circle;
+            new Thread(() -> {
+                try {
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    // чанковый кружок нельзя дать retriever по uri — пишем во временный файл
+                    String data = PikApi.resolveMedia(ref);
+                    byte[] d = Base64.decode(data, Base64.DEFAULT);
+                    File f = new File(getCacheDir(), "cir_" + m.id + ".mp4");
+                    FileOutputStream fo = new FileOutputStream(f);
+                    fo.write(d);
+                    fo.close();
+                    mmr.setDataSource(f.getAbsolutePath());
+                    Bitmap frame = mmr.getFrameAtTime(0);
+                    mmr.release();
+                    f.delete();
+                    if (frame != null) {
+                        if (frame.getWidth() > frame.getHeight()) {
+                            frame = Bitmap.createBitmap(frame,
+                                    (frame.getWidth() - frame.getHeight()) / 2, 0,
+                                    frame.getHeight(), frame.getHeight());
+                        }
+                        if (frame.getWidth() > 360) frame = Bitmap.createScaledBitmap(frame, 360, 360, true);
+                        bmpCache.put(key, frame);
+                        postUpdate();
+                    }
+                } catch (Exception ignored) {}
+            }).start();
+        }
     }
 
     private void postUpdate() {
@@ -1171,13 +1351,14 @@ public class ChatActivity extends AppCompatActivity {
 
             // отметка «прочитано»: первый показ тоже считается просмотром низа,
             // иначе открытие чата не отмечало ничего как прочитанное
-            if (atBottomNow && !snapshot.isEmpty() && otherUid != null && !otherUid.isEmpty()) {
+            if (atBottomNow && !snapshot.isEmpty()) {
                 final long lastAt = snapshot.get(snapshot.size() - 1).createdAt;
                 if (lastAt > myMarkedReadAt) {
                     myMarkedReadAt = lastAt;
                     final String cid = chatId;
                     new Thread(() -> {
-                        try { PikApi.markChatRead(cid, PikApi.myUid, lastAt); } catch (Exception ignored) {}
+                        // markMyRead и метку прочтения ставит, и бейдж unread в userChats гасит
+                        try { PikApi.markMyRead(cid); } catch (Exception ignored) {}
                     }).start();
                 }
             }
@@ -1197,26 +1378,22 @@ public class ChatActivity extends AppCompatActivity {
                     long up = 0;
                     try { up = PikApi.chatUpdatedAt(chatId); } catch (Exception ignored) {}
                     lastUpdatedAt = up;
-                    if (!otherUid.isEmpty()) {
-                        try { otherReadAt = PikApi.chatReadAt(chatId, otherUid); } catch (Exception ignored) {}
-                    }
+                    try { otherReadAt = PikApi.peerReadTs(chatId); } catch (Exception ignored) {}
                     fullLoaded = true;
                     fillPollDataIfNeeded(messages);
                     resolveStickersIfNeeded(messages);
                     postUpdate();
                     return;
                 }
-                // дёшево: метка времени чата + метка прочтения собеседника
+                // дёшево: метка времени чата + метка прочтения собеседников
                 long up = PikApi.chatUpdatedAt(chatId);
-                if (!otherUid.isEmpty()) {
-                    try {
-                        long or = PikApi.chatReadAt(chatId, otherUid);
-                        if (or != otherReadAt) {
-                            otherReadAt = or;
-                            runOnUiThread(this::postUpdate); // галочки могли смениться без новых сообщений
-                        }
-                    } catch (Exception ignored) {}
-                }
+                try {
+                    long or = PikApi.peerReadTs(chatId);
+                    if (or != otherReadAt) {
+                        otherReadAt = or;
+                        runOnUiThread(this::postUpdate); // галочки могли смениться без новых сообщений
+                    }
+                } catch (Exception ignored) {}
                 if (up == lastUpdatedAt) return;
                 // удалённые сообщения вычисляем по списку ключей
                 try {
@@ -1287,6 +1464,7 @@ public class ChatActivity extends AppCompatActivity {
                             PikApi.deleteMessage(chatId, m.id);
                             PikApi.deleteFile(m.audio);
                             PikApi.deleteFile(m.video);
+                            PikApi.deleteFile(m.circle);
                             PikApi.deleteFile(m.sticker);
                             synchronized (messages) {
                                 Iterator<PikApi.MsgItem> it = messages.iterator();
@@ -1479,7 +1657,7 @@ public class ChatActivity extends AppCompatActivity {
 
             TextView tvSender = new TextView(ChatActivity.this);
             String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
-            // галочки прочтения на своих сообщениях: ✓ — отправлено, ✓✓ — собеседник прочитал.
+            // галочки прочтения на своих сообщениях: ✓ — отправлено, ✓✓ — все собеседники прочитали.
             // Допуск 3 секунды: метка прочтения пишется по сообщению, которое человек видел на экране,
             // а серверное createdAt чуть меньше локального — без допуска галочка вечно одинарная
             String ticks = "";
@@ -1517,6 +1695,40 @@ public class ChatActivity extends AppCompatActivity {
                 if (st == null) {
                     TextView tvWait = new TextView(ChatActivity.this);
                     tvWait.setText("Стикер");
+                    tvWait.setTextColor(0xFF888888);
+                    tvWait.setTextSize(13);
+                    bubble.addView(tvWait);
+                }
+            }
+
+            // кружок: квадратная миниатюра, тап — воспроизведение
+            if (m.circle != null && !m.circle.isEmpty()) {
+                Bitmap ct = bmpCache.get(m.id + "_c");
+                if (ct == null && m.circleThumb != null && !m.circleThumb.isEmpty()) {
+                    ct = decodeScaled(m.circleThumb, 360);
+                    if (ct != null) bmpCache.put(m.id + "_c", ct);
+                }
+                if (ct == null && !m.circle.startsWith("chunk:")) {
+                    ct = bmpCache.get(m.id + "_cf");
+                    if (ct == null) {
+                        ct = decodeScaled(m.circle, 360);
+                        if (ct != null) bmpCache.put(m.id + "_cf", ct);
+                    }
+                }
+                if (ct == null && m.circle.startsWith("chunk:")) {
+                    ct = bmpCache.get("cr_" + m.id);
+                }
+                ImageView iv = new ImageView(ChatActivity.this);
+                if (ct != null) iv.setImageBitmap(ct);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(220, 220);
+                cp.setMargins(0, 4, 0, 4);
+                iv.setLayoutParams(cp);
+                iv.setOnClickListener(v -> playCircle(m));
+                bubble.addView(iv);
+                if (ct == null) {
+                    TextView tvWait = new TextView(ChatActivity.this);
+                    tvWait.setText("Кружок");
                     tvWait.setTextColor(0xFF888888);
                     tvWait.setTextSize(13);
                     bubble.addView(tvWait);
