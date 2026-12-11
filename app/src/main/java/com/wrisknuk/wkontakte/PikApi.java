@@ -478,9 +478,9 @@ public class PikApi {
     }
 
     public static void sendMessage(String chatId, String text, String image) throws Exception {
-        List<String> imgs = new ArrayList<>();
-        if (image != null && !image.isEmpty()) imgs.add(image);
-        return sendMessage(chatId, text, imgs, null, null, null);
+    List<String> imgs = new ArrayList<>();
+    if (image != null && !image.isEmpty()) imgs.add(image);
+    sendMessage(chatId, text, imgs, null, null, null);
     }
 
     public static String sendMessage(String chatId, String text, List<String> images, String voice, String audio, String audioName) throws Exception {
