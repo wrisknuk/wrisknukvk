@@ -190,6 +190,11 @@ public class PikApi {
             JSONObject chTaken = fsGet("channelHandles/" + un);
             if (chTaken.length() > 0) throw new ApiError("Юзернейм @" + un + " уже занят каналом");
         }
+
+        // почту в Auth меняем первой: если шаг упадёт, Firestore не тронут,
+        // и старый ник останется рабочим
+        if (usernameChanged) changeAuthEmail(un);
+
         JSONObject upd = new JSONObject().put("name", n);
         if (usernameChanged) upd.put("username", un);
         fsSet("users/" + myUid, upd);
@@ -200,6 +205,18 @@ public class PikApi {
         }
         myName = n;
         userNames.put(myUid, myName);
+    }
+
+    // логин идёт по username@wkontakt.app, значит при смене юзернейма
+    // надо менять и почту в Auth — иначе вход останется только по старому
+    private static void changeAuthEmail(String newUsername) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("idToken", idToken)
+                .put("email", newUsername + EMAIL_DOMAIN)
+                .put("returnSecureToken", true);
+        JSONObject j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:update?key=" + FIREBASE_API_KEY, body);
+        String fresh = j.optString("idToken", "");
+        if (!fresh.isEmpty()) idToken = fresh;
     }
 
     public static void updateStatus(String st) throws Exception {
