@@ -1392,7 +1392,17 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(this, "Создаём группу…", Toast.LENGTH_SHORT).show();
                     new Thread(() -> {
                         try {
-                            String res = PikApi.createGroup(u);
+                             List<String> members = new ArrayList<>();
+                            for (String s : u.split(",")) {
+                                String m = s.trim().toLowerCase().replaceFirst("^@", "");
+                                if (!m.isEmpty()) members.add(m);
+                            }
+                            if (members.isEmpty()) {
+                                runOnUiThread(() -> Toast.makeText(this, "Не распознал ни одного участника", Toast.LENGTH_SHORT).show());
+                                return;
+                            }
+                            String res = PikApi.createGroup(t, members);
+
                             org.json.JSONObject jo = new org.json.JSONObject(res);
                             if (jo.optBoolean("ok")) {
                                 runOnUiThread(() -> {
