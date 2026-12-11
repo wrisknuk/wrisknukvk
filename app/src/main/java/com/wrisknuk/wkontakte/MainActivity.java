@@ -1287,29 +1287,33 @@ public class MainActivity extends AppCompatActivity {
     // ===================== ЗАГРУЗКИ =====================
 
     private void loadChats() {
-        new Thread(() -> {
-            try {
-                List<PikApi.ChatItem> loaded = PikApi.loadChats();
-                // бейджи: один дешёвый GET (read_<uid>) на чат, где последнее сообщение не наше
-                for (PikApi.ChatItem c : loaded) {
-                    boolean unread = false;
-                    if (c.lastSender != null && !c.lastSender.isEmpty()
-                            && !c.lastSender.equals(PikApi.myUid) && c.updatedAt > 0) {
-                        try {
-                            long myRead = PikApi.chatReadAt(c.id, PikApi.myUid);
-                            // без метки считаем всё прочитанным — как и в unreadCount
-                            unread = myRead > 0 && c.updatedAt > myRead;
-                        } catch (Exception ignored) {}
+    new Thread(() -> {
+        try {
+            List<PikApi.ChatItem> loaded = PikApi.loadChats();
+            android.content.SharedPreferences base = getSharedPreferences("wk_chatbase", MODE_PRIVATE);
+            for (PikApi.ChatItem c : loaded) {
+                boolean unread = false;
+                if (c.updatedAt > 0) {
+                    long baseline = base.getLong(c.id, 0);
+                    if (baseline == 0) {
+                        // первый раз видим чат — существующее считаем прочитанным,
+                        // чтобы после установки не вылезала стена бейджей
+                        base.edit().putLong(c.id, c.updatedAt).apply();
+                    } else {
+                        long myRead = 0;
+                        try { myRead = PikApi.chatReadAt(c.id, PikApi.myUid); } catch (Exception ignored) {}
+                        unread = c.updatedAt > Math.max(myRead, baseline) + 3000;
                     }
-                    unreadMap.put(c.id, unread);
                 }
-                chats = loaded;
-                runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                unreadMap.put(c.id, unread);
             }
-        }).start();
-    }
+            chats = loaded;
+            runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
+        } catch (Exception e) {
+            runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+        }
+    }).start();
+}
 
     private void loadWall() {
         new Thread(() -> {
