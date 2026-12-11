@@ -139,23 +139,40 @@ public class PikApi {
     }
 
     public static void register(String username, String name, String password) throws Exception {
-        username = username.trim().toLowerCase();
-        JSONObject body = new JSONObject()
-                .put("email", username + EMAIL_DOMAIN)
-                .put("password", password)
-                .put("returnSecureToken", true);
-        JSONObject j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + FIREBASE_API_KEY, body);
-        idToken = j.getString("idToken");
-        myUid = j.getString("localId");
-        myName = name;
-        myUsername = username;
-        myStatus = "";
-        myAvatar = "";
-        fsSet("users/" + myUid, new JSONObject()
-                .put("username", myUsername).put("name", myName)
-                .put("status", "").put("avatar", ""));
-        fsSet("usernames/" + myUsername, new JSONObject().put("uid", myUid));
+    username = username.trim().toLowerCase();
+    if (!username.matches("^[a-z][a-z0-9_]{2,31}$"))
+        throw new ApiError("Юзернейм: латиница/цифры/_, от 3 до 32 символов, начинается с буквы");
+    if (password == null || password.length() < 6)
+        throw new ApiError("Пароль слишком короткий (минимум 6 символов)");
+    JSONObject body = new JSONObject()
+            .put("email", username + EMAIL_DOMAIN)
+            .put("password", password)
+            .put("returnSecureToken", true);
+    JSONObject j;
+    try {
+        j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + FIREBASE_API_KEY, body);
+    } catch (ApiError e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
+        if (m.contains("уже занят")) {
+            // учётка осталась с прошлой попытки, когда правила Firestore были закрыты.
+            // Входим по тому же паролю: если пароль совпал — это тот же человек,
+            // дозаписываем профиль; если нет — ник правда занят другим.
+            j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body);
+        } else {
+            throw e;
+        }
     }
+    idToken = j.getString("idToken");
+    myUid = j.getString("localId");
+    myName = name;
+    myUsername = username;
+    myStatus = "";
+    myAvatar = "";
+    fsSet("users/" + myUid, new JSONObject()
+            .put("username", myUsername).put("name", myName)
+            .put("status", "").put("avatar", ""));
+    fsSet("usernames/" + myUsername, new JSONObject().put("uid", myUid));
+}
 
     private static void loadMyProfile() throws Exception {
         try {
