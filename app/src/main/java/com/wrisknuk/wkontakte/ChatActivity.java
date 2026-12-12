@@ -69,8 +69,9 @@ public class ChatActivity extends AppCompatActivity {
     // уходят чанками в коллекцию files — лимит снова человеческий: 5 МБ
     private static final long MAX_AUDIO_BYTES = 5L * 1024 * 1024;
     private static final long MAX_VIDEO_BYTES = 5L * 1024 * 1024;
-    // кружок до 30 сек: 10 МБ хватает с запасом даже на среднюю камеру
-    private static final long MAX_CIRCLE_BYTES = 10L * 1024 * 1024;
+    // кружок: жёсткого маленького лимита больше нет — файл целиком уходит чанками,
+    // так что ограничение только разумное «не тащить фильм»: 30 МБ
+    private static final long MAX_CIRCLE_BYTES = 30L * 1024 * 1024;
     private static final int CHUNK_THRESHOLD = 600000; // символов base64
 
     private String chatId;
@@ -1269,7 +1270,10 @@ public class ChatActivity extends AppCompatActivity {
         }).start();
     }
 
-    // кружок: читаем файл, квадратный стоп-кадр 360px, чанковая загрузка если нужно
+    // кружок: читаем файл целиком (до 30 МБ), квадратный стоп-кадр 360px,
+    // отправка всегда через чанковую загрузку —Firestore не принимает документ больше 1 МБ,
+    // uploadFile сам режет base64 на куски ~700 КБ и складывает в коллекцию files,
+    // у получателя resolveMedia собирает всё обратно в один файл
     private void handleCirclePick(final Uri uri) {
         new Thread(() -> {
             try {
@@ -1287,7 +1291,7 @@ public class ChatActivity extends AppCompatActivity {
                 }
                 in.close();
                 if (tooBig) {
-                    runOnUiThread(() -> Toast.makeText(this, "Кружок слишком большой — снимите заново", Toast.LENGTH_LONG).show());
+                    runOnUiThread(() -> Toast.makeText(this, "Кружок больше 30 МБ — снимите короче", Toast.LENGTH_LONG).show());
                     return;
                 }
                 String thumb = "";
@@ -1311,7 +1315,13 @@ public class ChatActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
                 final String th = thumb;
                 String b64 = Base64.encodeToString(bos.toByteArray(), Base64.DEFAULT);
-                final String c = (b64.length() > CHUNK_THRESHOLD) ? "chunk:" + PikApi.uploadFile(b64) : b64;
+                runOnUiThread(() -> {
+                    tvChatPhotoState.setText("Загружаем кружок…");
+                    tvChatPhotoState.setVisibility(View.VISIBLE);
+                });
+                final String c = (b64.length() > CHUNK_THRESHOLD)
+                        ? "chunk:" + PikApi.uploadFile(b64)
+                        : b64;
                 runOnUiThread(() -> sendCircle(c, th));
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this, "Ошибка кружка: " + e.getMessage(), Toast.LENGTH_SHORT).show());
