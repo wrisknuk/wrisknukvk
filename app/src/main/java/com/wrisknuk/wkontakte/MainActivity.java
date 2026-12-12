@@ -2212,7 +2212,6 @@ public class MainActivity extends AppCompatActivity {
             }
         }).start();
     }
-    }
 
     // ===================== АДАПТЕР ПОСТОВ =====================
 
