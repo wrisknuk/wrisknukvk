@@ -1,4 +1,4 @@
-name: Build WkoNtakte APK
+name: Build WNkontakt APK
 on:
   push:
     branches: [ main, master ]
@@ -18,5 +18,5 @@ jobs:
       - run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: WkoNtakte-v3-Android4.4
+          name: WNkontakt-v3.1-Android4.4
           path: app/build/outputs/apk/release/app-release.apk
