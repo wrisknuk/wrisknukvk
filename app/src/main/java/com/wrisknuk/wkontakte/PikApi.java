@@ -39,8 +39,20 @@ public class PikApi {
     public static final int CHUNK_THRESHOLD = 600000;
 
     // история чата грузится страницей: 50 сообщений — компромисс между полнотой и памятью
-    // (на слабых устройствах 100 сообщений с Base64-вложениями давили хип)
     private static final int MSG_PAGE = 50;
+
+    // Списки грузятся лёгкими: тяжёлые поля (images/voice/video/circle) остаются в Firestore
+    // и подгружаются отдельно через loadMessageFull/loadPostFull, когда элемент виден.
+    private static final String[] MSG_LIGHT_FIELDS = {
+            "text", "senderId", "senderName", "senderAvatar", "createdAt", "edited",
+            "replyToId", "replyToText", "replyToName", "thumb", "circleThumb", "sticker",
+            "pollQuestion", "pollOptions", "kind"
+    };
+    private static final String[] POST_LIGHT_FIELDS = {
+            "text", "authorId", "authorName", "authorAvatar", "channelId", "channelName",
+            "createdAt", "thumb", "audioName", "videoName", "videoThumb",
+            "pollQuestion", "pollOptions", "kind"
+    };
 
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
@@ -76,6 +88,8 @@ public class PikApi {
         public Map<Integer, Integer> pollCounts = new HashMap<>(); public int myPollVote = -1;
         public String replyToId = ""; public String replyToText = ""; public String replyToName = "";
         public boolean edited = false; public long createdAt = 0; public boolean mine = false;
+        // элемент пришёл в «лёгком» виде: тяжёлые поля надо дозагрузить через loadMessageFull
+        public boolean needsFull = false; public boolean fullLoaded = false;
         public boolean isMine() { return mine; }
     }
     public static class PostItem {
@@ -91,6 +105,7 @@ public class PikApi {
         public long createdAt = 0; public long time = 0;
         public boolean isChannel = false; public String targetChatId = "";
         public String channelId = ""; public String channelName = "";
+        public boolean needsFull = false; public boolean fullLoaded = false;
     }
     public static class ChannelItem {
         public String id = ""; public String name = ""; public String about = ""; public String handle = "";
@@ -126,6 +141,9 @@ public class PikApi {
 
     public static String nameOf(String uid) { return cachedName(uid); }
     public static String avatarOf(String uid) { return cachedUserAvatar(uid); }
+
+    /** Фоновый запуск без циклов жизни потоков в активити. */
+    public static void background(Runnable r) { pool.submit(r); }
 
     // ===================== ВХОД / РЕГИСТРАЦИЯ =====================
 
@@ -515,13 +533,16 @@ public class PikApi {
         return out;
     }
 
-    private static MsgItem parseMsg(String id, JSONObject f) {
+    private static MsgItem parseMsg(String id, JSONObject f) { return parseMsg(id, f, false); }
+
+    private static MsgItem parseMsg(String id, JSONObject f, boolean light) {
         MsgItem m = new MsgItem();
         m.id = id;
         m.senderId = f.optString("senderId", "");
         m.senderName = f.optString("senderName", "");
         if (m.senderName.isEmpty()) m.senderName = cachedName(m.senderId);
-        m.avatar = cachedUserAvatar(m.senderId);
+        m.avatar = f.optString("senderAvatar", "");
+        if (m.avatar.isEmpty()) m.avatar = cachedUserAvatar(m.senderId);
         m.text = f.optString("text", "");
         m.images = parseImages(f);
         m.image = m.images.isEmpty() ? "" : m.images.get(0);
@@ -543,15 +564,28 @@ public class PikApi {
         m.edited = f.optBoolean("edited", false);
         m.createdAt = f.optLong("createdAt");
         m.mine = m.senderId.equals(myUid);
+        if (light) {
+            // в лёгком виде тяжёлых полей нет; если нечего показать — помечаем для ленивой догрузки
+            boolean visible = !m.text.isEmpty() || !m.thumb.isEmpty() || !m.circleThumb.isEmpty()
+                    || !m.sticker.isEmpty() || !m.pollQuestion.isEmpty() || !m.replyToId.isEmpty();
+            if (!visible) m.needsFull = true;
+        }
         return m;
     }
 
     public static List<MsgItem> loadMessages(String chatId) throws Exception {
-        List<Object[]> docs = fsQueryOrdered("chats/" + chatId, "messages", "createdAt", true, MSG_PAGE);
+        List<Object[]> docs = fsQueryOrdered("chats/" + chatId, "messages", "createdAt", true, MSG_PAGE, MSG_LIGHT_FIELDS);
         Collections.reverse(docs);
         List<MsgItem> out = new ArrayList<>();
-        for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
+        for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1], true));
         return out;
+    }
+
+    /** Полная версия сообщения: тяжёлые поля (фото, голосовое, видео, кружок). */
+    public static MsgItem loadMessageFull(String chatId, String msgId) throws Exception {
+        JSONObject f = fsGet("chats/" + chatId + "/messages/" + msgId);
+        if (f.length() == 0) throw new ApiError("Сообщение не найдено");
+        return parseMsg(msgId, f, false);
     }
 
     public static long chatUpdatedAt(String chatId) throws Exception {
@@ -575,9 +609,9 @@ public class PikApi {
                     .put("field", new JSONObject().put("fieldPath", "createdAt"))
                     .put("op", "GREATER_THAN")
                     .put("value", toFs(after)));
-            List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", MSG_PAGE);
+            List<Object[]> docs = fsQuery("chats/" + chatId, "messages", where, "createdAt", "ASCENDING", MSG_PAGE, MSG_LIGHT_FIELDS);
             List<MsgItem> out = new ArrayList<>();
-            for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1]));
+            for (Object[] d : docs) out.add(parseMsg((String) d[0], (JSONObject) d[1], true));
             return out;
         } catch (Exception e) {
             return loadMessages(chatId);
@@ -610,9 +644,8 @@ public class PikApi {
     }
 
     /**
-     * Число непрочитанных сообщений в чате для uid.
-     * Если метки прочтения нет — считаем всё прочитанным (первый вход без горы бейджей).
-     * Загружает страницу сообщений чата — вызов дорогой, кешируйте результат в списке диалогов.
+     * Число непрочитанных сообщений в чате для uid (устаревшее: грузит страницу сообщений).
+     * В списках чатов используй поле unread из ChatItem — оно уже считается при отправке.
      */
     public static int unreadCount(String chatId, String uid) throws Exception {
         long myRead = chatReadAt(chatId, uid);
@@ -679,7 +712,7 @@ public class PikApi {
         long now = System.currentTimeMillis();
         JSONObject fields = new JSONObject()
                 .put("text", text).put("senderId", myUid)
-                .put("senderName", myName).put("createdAt", now);
+                .put("senderName", myName).put("senderAvatar", myAvatar).put("createdAt", now);
         if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
         if (hasVoice) fields.put("voice", voice);
@@ -704,6 +737,17 @@ public class PikApi {
             fields.put("replyToId", replyToId).put("replyToText", rt)
                   .put("replyToName", replyToName == null ? "" : replyToName);
         }
+        // kind: компактная пометка типов вложений — по ней лёгкая загрузка понимает,
+        // что сообщение надо догрузить целиком
+        StringBuilder kind = new StringBuilder();
+        if (imgsArr.length() > 0) kind.append("img,");
+        if (hasVoice) kind.append("voice,");
+        if (hasAudio) kind.append("audio,");
+        if (hasVideo) kind.append("video,");
+        if (hasCircle) kind.append("circle,");
+        if (hasSticker) kind.append("sticker,");
+        if (hasPoll) kind.append("poll,");
+        if (kind.length() > 0) fields.put("kind", kind.substring(0, kind.length() - 1));
 
         String previewTmp = text;
         if (previewTmp.isEmpty() && hasSticker) previewTmp = "Стикер";
@@ -1191,7 +1235,7 @@ public class PikApi {
         boolean hasPoll = pollQuestion != null && !pollQuestion.isEmpty()
                 && pollOptions != null && pollOptions.size() >= 2;
         JSONObject fields = new JSONObject()
-                .put("authorId", myUid).put("authorName", myName)
+                .put("authorId", myUid).put("authorName", myName).put("authorAvatar", myAvatar)
                 .put("text", text == null ? "" : text).put("createdAt", now);
         if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
@@ -1208,6 +1252,13 @@ public class PikApi {
             fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
+        StringBuilder kind = new StringBuilder();
+        if (imgsArr.length() > 0) kind.append("img,");
+        if (voice != null && !voice.isEmpty()) kind.append("voice,");
+        if (audio != null && !audio.isEmpty()) kind.append("audio,");
+        if (video != null && !video.isEmpty()) kind.append("video,");
+        if (hasPoll) kind.append("poll,");
+        if (kind.length() > 0) fields.put("kind", kind.substring(0, kind.length() - 1));
         JSONObject resp = fsPost("posts", fields);
         String id = resp.optString("id", "");
         if (!id.isEmpty()) {
@@ -1225,6 +1276,22 @@ public class PikApi {
     public static List<PostItem> loadMyWall() throws Exception { return loadUserWall(myUid); }
 
     public static List<PostItem> loadUserWall(String uid) throws Exception {
+        // быстро: один запрос по authorId вместо индекса + 50 отдельных fsGet
+        try {
+            JSONObject where = new JSONObject().put("fieldFilter", new JSONObject()
+                    .put("field", new JSONObject().put("fieldPath", "authorId"))
+                    .put("op", "EQUAL").put("value", toFs(uid)));
+            List<Object[]> docs = fsQuery("", "posts", where, "createdAt", "DESCENDING", 30, POST_LIGHT_FIELDS);
+            List<PostItem> out = new ArrayList<>();
+            for (Object[] d : docs) out.add(parsePost((String) d[0], (JSONObject) d[1], true));
+            return out;
+        } catch (Exception e) {
+            // откат на старый способ (нет индекса authorId+createdAt и т. п.)
+            return loadUserWallLegacy(uid);
+        }
+    }
+
+    private static List<PostItem> loadUserWallLegacy(String uid) throws Exception {
         JSONObject idx = fsGet("userPosts/" + uid);
         List<String> ids = new ArrayList<>();
         java.util.Iterator<String> it = idx.keys();
@@ -1255,6 +1322,15 @@ public class PikApi {
         return out;
     }
 
+    /** Полная версия поста: тяжёлые поля (фото, аудио, видео). */
+    public static PostItem loadPostFull(PostItem partial) throws Exception {
+        JSONObject f = fsGet("posts/" + partial.id);
+        if (f.length() == 0 && !partial.channelId.isEmpty())
+            f = fsGet("channelPosts/" + partial.channelId + "/posts/" + partial.id);
+        if (f.length() == 0) throw new ApiError("Пост не найден");
+        return parsePost(partial.id, f, false);
+    }
+
     public static void deleteWallPost(String postId) throws Exception {
         fsDelete("posts/" + postId);
         try {
@@ -1268,14 +1344,16 @@ public class PikApi {
     }
 
     public static List<PostItem> loadRecommendations() throws Exception {
-        List<Object[]> docs = fsQueryOrdered("", "posts", "createdAt", true, 30);
+        List<Object[]> docs = fsQueryOrdered("", "posts", "createdAt", true, 30, POST_LIGHT_FIELDS);
         List<PostItem> out = new ArrayList<>();
-        for (Object[] d : docs) out.add(parsePost((String) d[0], (JSONObject) d[1]));
+        for (Object[] d : docs) out.add(parsePost((String) d[0], (JSONObject) d[1], true));
         Collections.sort(out, (a, b) -> Long.compare(b.createdAt, a.createdAt));
         return out;
     }
 
-    private static PostItem parsePost(String id, JSONObject f) {
+    private static PostItem parsePost(String id, JSONObject f) { return parsePost(id, f, false); }
+
+    private static PostItem parsePost(String id, JSONObject f, boolean light) {
         PostItem p = new PostItem();
         p.id = id;
         p.authorId = f.optString("authorId", "");
@@ -1283,7 +1361,8 @@ public class PikApi {
         if (p.authorName.isEmpty()) p.authorName = cachedName(p.authorId);
         p.author = p.authorName;
         p.authorTitle = p.authorName;
-        p.authorAvatar = cachedUserAvatar(p.authorId);
+        p.authorAvatar = f.optString("authorAvatar", "");
+        if (p.authorAvatar.isEmpty()) p.authorAvatar = cachedUserAvatar(p.authorId);
         p.text = f.optString("text", "");
         p.images = parseImages(f);
         p.image = p.images.isEmpty() ? "" : p.images.get(0);
@@ -1311,6 +1390,11 @@ public class PikApi {
             }
             String chAv = cachedChannelAvatar(p.channelId);
             if (!chAv.isEmpty()) p.authorAvatar = chAv;
+        }
+        if (light) {
+            boolean visible = !p.text.isEmpty() || !p.thumb.isEmpty() || !p.pollQuestion.isEmpty()
+                    || !p.audioName.isEmpty() || !p.videoName.isEmpty();
+            if (!visible) p.needsFull = true;
         }
         return p;
     }
@@ -1477,6 +1561,7 @@ public class PikApi {
                 && pollOptions != null && pollOptions.size() >= 2;
         JSONObject fields = new JSONObject()
                 .put("authorId", myUid).put("authorName", author).put("channelName", author)
+                .put("authorAvatar", ch.optString("avatar", ""))
                 .put("text", text == null ? "" : text).put("createdAt", now).put("channelId", channelId);
         if (imgsArr.length() > 0) fields.put("images", imgsArr).put("image", firstImg);
         if (thumb != null && !thumb.isEmpty() && imgsArr.length() > 0) fields.put("thumb", thumb);
@@ -1493,6 +1578,13 @@ public class PikApi {
             fields.put("video", video).put("videoName", videoName == null ? "" : videoName);
             if (videoThumb != null && !videoThumb.isEmpty()) fields.put("videoThumb", videoThumb);
         }
+        StringBuilder kind = new StringBuilder();
+        if (imgsArr.length() > 0) kind.append("img,");
+        if (voice != null && !voice.isEmpty()) kind.append("voice,");
+        if (audio != null && !audio.isEmpty()) kind.append("audio,");
+        if (video != null && !video.isEmpty()) kind.append("video,");
+        if (hasPoll) kind.append("poll,");
+        if (kind.length() > 0) fields.put("kind", kind.substring(0, kind.length() - 1));
         JSONObject resp = fsPost("channelPosts/" + channelId + "/posts", fields);
         String id = resp.optString("id", "");
         if (!id.isEmpty()) fsSet("posts/" + id, fields);
@@ -1512,7 +1604,7 @@ public class PikApi {
         if (!chName.isEmpty()) channelNames.put(channelId, chName);
         String chAvatar = chObj.optString("avatar", "");
         channelAvatars.put(channelId, chAvatar);
-        List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30);
+        List<Object[]> docs = fsQueryOrdered("channelPosts/" + channelId, "posts", "createdAt", true, 30, POST_LIGHT_FIELDS);
         if (docs.isEmpty()) {
             // Миграция из RTDB могла положить посты полем-картой внутри документа, а не подколлекцией.
             try {
@@ -1536,28 +1628,13 @@ public class PikApi {
         List<PostItem> out = new ArrayList<>();
         for (Object[] d : docs) {
             JSONObject f = (JSONObject) d[1];
-            PostItem p = new PostItem();
-            p.id = (String) d[0];
-            p.authorId = f.optString("authorId", "");
+            PostItem p = parsePost((String) d[0], f, true);
+            p.channelId = channelId;
             String name = chName;
             if (name.isEmpty()) name = f.optString("channelName", "");
             if (name.isEmpty()) name = f.optString("authorName", "");
             p.authorName = name; p.author = name; p.authorTitle = name;
-            p.authorAvatar = chAvatar;
-            p.channelId = channelId; p.channelName = name;
-            p.text = f.optString("text", "");
-            p.images = parseImages(f);
-            p.image = p.images.isEmpty() ? "" : p.images.get(0);
-            p.thumb = f.optString("thumb", "");
-            p.voice = f.optString("voice", "");
-            p.audio = f.optString("audio", "");
-            p.audioName = f.optString("audioName", "");
-            p.video = f.optString("video", "");
-            p.videoName = f.optString("videoName", "");
-            p.videoThumb = f.optString("videoThumb", "");
-            p.pollQuestion = f.optString("pollQuestion", "");
-            p.pollOptions = parsePollOptions(f);
-            p.createdAt = f.optLong("createdAt");
+            if (chAvatar != null && !chAvatar.isEmpty()) p.authorAvatar = chAvatar;
             p.isChannel = true;
             p.targetChatId = channelId;
             out.add(p);
@@ -1732,7 +1809,6 @@ public class PikApi {
     }
 
     // декод с уменьшением до maxDim по большей стороне. maxDim = 0 — как есть.
-    // Экономит в 4–9 раз памяти: битмап 720px вместо 2160px — это разница между ~2.7 МБ и ~25 МБ.
     public static Bitmap decodeBase64ImageScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
         try {
@@ -1895,15 +1971,23 @@ public class PikApi {
     }
 
     private static List<Object[]> fsQuery(String parentPath, String collectionId, JSONObject where, String orderByField, String direction, int limit) throws Exception {
-        return fsQueryInternal(parentPath, collectionId, false, where, orderByField, direction, limit);
+        return fsQueryInternal(parentPath, collectionId, false, where, orderByField, direction, limit, null);
+    }
+
+    private static List<Object[]> fsQueryOrdered(String parentPath, String collectionId, String orderByField, boolean desc, int limit, String[] select) throws Exception {
+        return fsQuery(parentPath, collectionId, null, orderByField, desc ? "DESCENDING" : "ASCENDING", limit, select);
+    }
+
+    private static List<Object[]> fsQuery(String parentPath, String collectionId, JSONObject where, String orderByField, String direction, int limit, String[] select) throws Exception {
+        return fsQueryInternal(parentPath, collectionId, false, where, orderByField, direction, limit, select);
     }
 
     // collection group query: все подколлекции с этим именем у всех документов (для общих паков)
     private static List<Object[]> fsQueryGroup(String collectionId, JSONObject where, int limit) throws Exception {
-        return fsQueryInternal("", collectionId, true, where, null, null, limit);
+        return fsQueryInternal("", collectionId, true, where, null, null, limit, null);
     }
 
-    private static List<Object[]> fsQueryInternal(String parentPath, String collectionId, boolean allDescendants, JSONObject where, String orderByField, String direction, int limit) throws Exception {
+    private static List<Object[]> fsQueryInternal(String parentPath, String collectionId, boolean allDescendants, JSONObject where, String orderByField, String direction, int limit, String[] select) throws Exception {
         JSONObject from = new JSONObject().put("collectionId", collectionId);
         if (allDescendants) from.put("allDescendants", true);
         JSONObject q = new JSONObject().put("from", new JSONArray().put(from));
@@ -1914,6 +1998,12 @@ public class PikApi {
                     .put("direction", direction)));
         }
         if (limit > 0) q.put("limit", limit);
+        // select: сервер отдаёт только перечисленные поля — тяжёлые вложения в список не попадают
+        if (select != null && select.length > 0) {
+            JSONArray sf = new JSONArray();
+            for (String fp : select) sf.put(new JSONObject().put("fieldPath", fp));
+            q.put("select", new JSONObject().put("fields", sf));
+        }
         String url = FS + (parentPath.isEmpty() ? "" : "/" + parentPath) + ":runQuery";
         JSONObject body = new JSONObject().put("structuredQuery", q);
         Request r = req(url).post(RequestBody.create(JSON, body.toString())).build();
