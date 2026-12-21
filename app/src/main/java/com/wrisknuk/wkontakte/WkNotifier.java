@@ -8,26 +8,24 @@ import android.content.Intent;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 
-/** Системные уведомления о новых сообщениях. */
 public final class WkNotifier {
     private static final String CH_ID = "messages";
     private static final String CH_NAME = "Сообщения";
+    private static final String GROUP = "wk_messages";
 
     private WkNotifier() {}
 
     public static void ensureChannel(Context c) {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                NotificationChannel ch = new NotificationChannel(
-                        CH_ID, CH_NAME, NotificationManager.IMPORTANCE_DEFAULT);
+            if (nm != null && nm.getNotificationChannel(CH_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(CH_ID, CH_NAME, NotificationManager.IMPORTANCE_DEFAULT);
                 ch.setDescription("Новые сообщения в личных диалогах");
                 nm.createNotificationChannel(ch);
             }
         }
     }
 
-    /** Показ уведомления. id считается от chatId — повторный показ обновляет существующее, а не плодит новые. */
     public static void show(Context c, String chatId, String title, String text) {
         try {
             ensureChannel(c);
@@ -39,11 +37,17 @@ public final class WkNotifier {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pi = PendingIntent.getActivity(c, chatId.hashCode(), open, flags);
+
+            int icon = c.getResources().getIdentifier("ic_stat_message", "drawable", c.getPackageName());
+            if (icon == 0) icon = android.R.drawable.ic_dialog_email;
+
             NotificationCompat.Builder b = new NotificationCompat.Builder(c, CH_ID)
-                    .setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setSmallIcon(icon)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setGroup(GROUP)
                     .setContentIntent(pi);
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(chatId.hashCode(), b.build());
