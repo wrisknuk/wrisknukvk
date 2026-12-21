@@ -402,10 +402,13 @@ public class PikApi {
     }
 
     public static void markMyRead(String chatId) throws Exception {
-        fsSet("chats/" + chatId, new JSONObject().put("read_" + myUid, System.currentTimeMillis()));
-        try { fsSet("userChats/" + myUid + "/chats/" + chatId, new JSONObject().put("unread", 0)); }
-        catch (Exception ignored) {}
-    }
+    long now = System.currentTimeMillis();
+    fsSet("chats/" + chatId, new JSONObject().put("read_" + myUid, now));
+    try {
+        fsSet("userChats/" + myUid + "/chats/" + chatId,
+              new JSONObject().put("unread", 0).put("readAt", now));
+    } catch (Exception ignored) {}
+}
 
     public static long peerReadTs(String chatId) throws Exception {
         if (chatId.startsWith("dm_")) {
