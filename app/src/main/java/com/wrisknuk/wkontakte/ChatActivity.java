@@ -859,6 +859,14 @@ public class ChatActivity extends AppCompatActivity {
         });
     }
 
+    private void sendOut(String text, List<String> imgs, String voice, String audio,
+                     String audioName, String pollQuestion, List<String> pollOptions,
+                     String replyId, String replyText, String replyName,
+                     String thumb, String video, String videoName, String videoThumb) {
+    sendOut(text, imgs, voice, audio, audioName, pollQuestion, pollOptions,
+            replyId, replyText, replyName, thumb, video, videoName, videoThumb, "");
+   }
+
     private void send() {
         String text = etMessage.getText().toString().trim();
         if ("edit".equals(barMode)) {
