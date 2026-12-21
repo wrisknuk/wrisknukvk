@@ -839,24 +839,31 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadChats() {
-        io.submit(() -> {
-            try {
-                List<PikApi.ChatItem> loaded = PikApi.loadChats();
-                android.content.SharedPreferences base = getSharedPreferences("wk_chatbase", MODE_PRIVATE);
-                for (PikApi.ChatItem c : loaded) {
-                    boolean unread = false;
-                    if (c.updatedAt > 0) {
-                        long baseline = base.getLong(c.id, 0);
-                        if (baseline == 0) base.edit().putLong(c.id, c.updatedAt).apply();
-                        else unread = c.updatedAt > baseline + 3000;
+    io.submit(() -> {
+        try {
+            List<PikApi.ChatItem> loaded = PikApi.loadChats();
+            android.content.SharedPreferences base = getSharedPreferences("wk_chatbase", MODE_PRIVATE);
+            for (PikApi.ChatItem c : loaded) {
+                boolean unread = false;
+                if (c.updatedAt > 0) {
+                    long baseline = base.getLong(c.id, 0);
+                    if (baseline == 0) {
+                        base.edit().putLong(c.id, c.updatedAt).apply();
+                    } else {
+                        // читаем реальную метку прочтения из чата
+                        long myRead = 0;
+                        try { myRead = PikApi.chatReadAt(c.id, PikApi.myUid); } catch (Exception ignored) {}
+                        long lastRead = Math.max(myRead, baseline);
+                        unread = c.updatedAt > lastRead + 3000;
                     }
-                    unreadMap.put(c.id, unread);
                 }
-                chats = loaded;
-                runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
-            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-        });
-    }
+                unreadMap.put(c.id, unread);
+            }
+            chats = loaded;
+            runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
+        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+    });
+}
 
     private void loadWall() {
         io.submit(() -> { try { final List<PikApi.PostItem> posts = PikApi.loadMyWall(); enrichPosts(posts);
