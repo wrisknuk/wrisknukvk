@@ -1,6 +1,7 @@
 package com.wrisknuk.wkontakte;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -50,13 +51,14 @@ public class PikApi {
     };
     private static final String[] CHAT_ENTRY_FIELDS = {
             "otherUid", "otherName", "otherAvatar", "title", "isGroup", "lastText",
-            "updatedAt", "unread"
+            "updatedAt", "unread", "readAt"
     };
 
     private static final ExecutorService pool = Executors.newFixedThreadPool(6);
     public static final long STORY_TTL_MS = 24L * 60 * 60 * 1000;
 
     public static String idToken = "";
+    public static String refreshToken = "";
     public static String myUid = "";
     public static String myName = "";
     public static String myUsername = "";
@@ -67,7 +69,7 @@ public class PikApi {
 
     public static class ChatItem {
         public String id = "", title = "", avatar = "", lastText = "", lastSender = "";
-        public long updatedAt = 0; public int unread = 0;
+        public long updatedAt = 0; public int unread = 0; public long readAt = 0;
         public List<String> members = new ArrayList<>();
     }
     public static class MsgItem {
@@ -135,6 +137,37 @@ public class PikApi {
     public static String avatarOf(String uid) { return cachedUserAvatar(uid); }
     public static void background(Runnable r) { pool.submit(r); }
 
+    // ===================== SESSION =====================
+    public static void saveSession(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences("wk_session", Context.MODE_PRIVATE);
+        p.edit()
+                .putString("idToken", idToken)
+                .putString("refreshToken", refreshToken)
+                .putString("myUid", myUid)
+                .putString("myName", myName)
+                .putString("myUsername", myUsername)
+                .putString("myStatus", myStatus)
+                .putString("myAvatar", myAvatar)
+                .apply();
+    }
+
+    public static boolean restoreSession(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences("wk_session", Context.MODE_PRIVATE);
+        idToken = p.getString("idToken", "");
+        refreshToken = p.getString("refreshToken", "");
+        myUid = p.getString("myUid", "");
+        myName = p.getString("myName", "");
+        myUsername = p.getString("myUsername", "");
+        myStatus = p.getString("myStatus", "");
+        myAvatar = p.getString("myAvatar", "");
+        return !idToken.isEmpty() && !myUid.isEmpty();
+    }
+
+    public static void clearSession(Context ctx) {
+        ctx.getSharedPreferences("wk_session", Context.MODE_PRIVATE).edit().clear().apply();
+        logout();
+    }
+
     // ===================== AUTH =====================
     public static void login(String username, String password) throws Exception {
         JSONObject body = new JSONObject()
@@ -143,6 +176,7 @@ public class PikApi {
                 .put("returnSecureToken", true);
         JSONObject j = postAuth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FIREBASE_API_KEY, body);
         idToken = j.getString("idToken");
+        refreshToken = j.optString("refreshToken", "");
         myUid = j.getString("localId");
         loadMyProfile();
     }
@@ -164,6 +198,7 @@ public class PikApi {
             else throw e;
         }
         idToken = j.getString("idToken");
+        refreshToken = j.optString("refreshToken", "");
         myUid = j.getString("localId");
         myName = name; myUsername = username; myStatus = ""; myAvatar = "";
         fsSet("users/" + myUid, new JSONObject().put("username", myUsername).put("name", myName).put("status", "").put("avatar", ""));
@@ -181,7 +216,7 @@ public class PikApi {
     }
 
     public static void logout() {
-        idToken = myUid = myName = myUsername = myStatus = myAvatar = "";
+        idToken = refreshToken = myUid = myName = myUsername = myStatus = myAvatar = "";
         userNames.clear(); userAvatars.clear(); channelNames.clear(); channelAvatars.clear();
     }
 
@@ -240,7 +275,6 @@ public class PikApi {
     }
 
     // ===================== CHATS =====================
-    /** Список чатов: одно чтение userChats, без N+1. title/avatar берутся из записи, не из users. */
     public static List<ChatItem> loadChats() throws Exception {
         List<Object[]> docs = fsQuery("userChats/" + myUid, "chats", null, "updatedAt", "DESCENDING", 100, CHAT_ENTRY_FIELDS);
         List<ChatItem> out = new ArrayList<>();
@@ -252,6 +286,7 @@ public class PikApi {
             c.updatedAt = e.optLong("updatedAt");
             c.lastText = e.optString("lastText", "");
             c.unread = e.optInt("unread", 0);
+            c.readAt = e.optLong("readAt", 0);
             String other = e.optString("otherUid", "");
             if (!other.isEmpty()) {
                 String nm = e.optString("otherName", "");
@@ -376,7 +411,6 @@ public class PikApi {
         fsDelete("userChats/" + myUid + "/chats/" + chatId);
     }
 
-    /** Одно чтение документа чата: и updatedAt, и read_-поля. */
     public static ChatMeta loadChatMeta(String chatId) throws Exception {
         JSONObject f = fsGet("chats/" + chatId);
         ChatMeta m = new ChatMeta();
@@ -402,13 +436,13 @@ public class PikApi {
     }
 
     public static void markMyRead(String chatId) throws Exception {
-    long now = System.currentTimeMillis();
-    fsSet("chats/" + chatId, new JSONObject().put("read_" + myUid, now));
-    try {
-        fsSet("userChats/" + myUid + "/chats/" + chatId,
-              new JSONObject().put("unread", 0).put("readAt", now));
-    } catch (Exception ignored) {}
-}
+        long now = System.currentTimeMillis();
+        fsSet("chats/" + chatId, new JSONObject().put("read_" + myUid, now));
+        try {
+            fsSet("userChats/" + myUid + "/chats/" + chatId,
+                    new JSONObject().put("unread", 0).put("readAt", now));
+        } catch (Exception ignored) {}
+    }
 
     public static long peerReadTs(String chatId) throws Exception {
         if (chatId.startsWith("dm_")) {
@@ -508,7 +542,6 @@ public class PikApi {
         return parseMsg(msgId, f, false);
     }
 
-    /** Только имена документов — без полей. Дешевле, чем читать всё. */
     public static List<String> loadMessageIds(String chatId) throws Exception {
         JSONObject from = new JSONObject().put("collectionId", "messages");
         JSONObject q = new JSONObject().put("from", new JSONArray().put(from));
@@ -655,7 +688,7 @@ public class PikApi {
 
         final String preview = previewTmp;
         final String senderPrefix = isGroup && myName != null && !myName.isEmpty() ? myName + ": " : "";
-        final JSONObject myEntry = new JSONObject().put("lastText", preview).put("updatedAt", now).put("unread", 0);
+        final JSONObject myEntry = new JSONObject().put("lastText", preview).put("updatedAt", now).put("unread", 0).put("readAt", now);
         if (!isGroup) myEntry.put("otherUid", dmOther).put("otherName", cachedName(dmOther)).put("otherAvatar", cachedUserAvatar(dmOther));
         final JSONObject chatUpdate = new JSONObject()
                 .put("lastMessage", new JSONObject().put("text", preview).put("senderId", myUid))
