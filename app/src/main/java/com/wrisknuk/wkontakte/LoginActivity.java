@@ -19,6 +19,14 @@ public class LoginActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Если сессия уже сохранена — сразу в главный экран, без повторного входа
+        if (PikApi.restoreSession(this)) {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+            return;
+        }
+
         WkTheme.init(this);
         setContentView(R.layout.activity_login);
         applyTheme();
@@ -44,6 +52,7 @@ public class LoginActivity extends AppCompatActivity {
             io.submit(() -> {
                 try {
                     PikApi.login(u, p);
+                    PikApi.saveSession(this);
                     prefs.edit().putString("user", u).apply();
                     if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
@@ -75,6 +84,7 @@ public class LoginActivity extends AppCompatActivity {
             io.submit(() -> {
                 try {
                     PikApi.register(u, n, p);
+                    PikApi.saveSession(this);
                     prefs.edit().putString("user", u).apply();
                     if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
