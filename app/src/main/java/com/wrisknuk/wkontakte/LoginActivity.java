@@ -34,7 +34,11 @@ public class LoginActivity extends AppCompatActivity {
         etUser.setText(prefs.getString("user", ""));
 
         btnLogin.setOnClickListener(v -> {
-            String u = etUser.getText().toString(), p = etPass.getText().toString();
+            String u = etUser.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
+            String p = etPass.getText().toString();
+            if (u.isEmpty()) { tvErr.setText("Введите ник"); return; }
+            if (p.isEmpty()) { tvErr.setText("Введите пароль"); return; }
+
             tvErr.setText("Выполняется вход...");
             btnLogin.setEnabled(false);
             io.submit(() -> {
@@ -51,7 +55,7 @@ public class LoginActivity extends AppCompatActivity {
                     if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
                         String msg = t.getMessage() == null ? "без описания" : t.getMessage();
-                        tvErr.setText("Ошибка: " + t.getClass().getSimpleName() + ": " + msg);
+                        tvErr.setText("Ошибка: " + msg);
                         btnLogin.setEnabled(true);
                     });
                 }
@@ -59,9 +63,13 @@ public class LoginActivity extends AppCompatActivity {
         });
 
         btnReg.setOnClickListener(v -> {
-            String u = etUser.getText().toString();
-            String n = etName.getText().toString();
+            String u = etUser.getText().toString().trim().toLowerCase().replaceFirst("^@", "");
+            String n = etName.getText().toString().trim();
             String p = etPass.getText().toString();
+            if (u.isEmpty()) { tvErr.setText("Введите ник"); return; }
+            if (n.isEmpty()) { tvErr.setText("Введите имя"); return; }
+            if (p.length() < 6) { tvErr.setText("Пароль должен быть не короче 6 символов"); return; }
+
             tvErr.setText("Создание аккаунта...");
             btnReg.setEnabled(false);
             io.submit(() -> {
@@ -78,7 +86,7 @@ public class LoginActivity extends AppCompatActivity {
                     if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
                         String msg = t.getMessage() == null ? "без описания" : t.getMessage();
-                        tvErr.setText("Ошибка: " + t.getClass().getSimpleName() + ": " + msg);
+                        tvErr.setText("Ошибка: " + msg);
                         btnReg.setEnabled(true);
                     });
                 }
