@@ -93,7 +93,7 @@ public class MainActivity extends AppCompatActivity {
 
     private final Map<String, Boolean> unreadMap = new HashMap<>();
     private final Map<String, PikApi.ReactionInfo> reactionCache = new HashMap<>();
-    private final Map<String, Map<Integer, Integer>> pollCache = new HashMap<>();
+    private final Map<String, Map<String, Map<Integer, Integer>>> pollCache = new HashMap<>();
     private final Map<String, Integer> myPollCache = new HashMap<>();
 
     private final List<String> pendingImages = new ArrayList<>();
@@ -764,7 +764,7 @@ public class MainActivity extends AppCompatActivity {
         return "";
     }
 
-       private void enrichPosts(List<PikApi.PostItem> posts) {
+    private void enrichPosts(List<PikApi.PostItem> posts) {
         Set<String> scopes = new HashSet<>();
         for (PikApi.PostItem p : posts) { String s = scopeOf(p); if (!s.isEmpty()) scopes.add(s); }
         for (String scope : scopes) {
@@ -772,7 +772,7 @@ public class MainActivity extends AppCompatActivity {
                 try { reactionCache.putAll(PikApi.loadAllReactions(scope)); } catch (Exception ignored) {}
             }
             if (!pollCache.containsKey(scope)) {
-                try { pollCache.putAll(PikApi.loadAllPollVotes(scope)); } catch (Exception ignored) {}
+                try { pollCache.put(scope, PikApi.loadAllPollVotes(scope)); } catch (Exception ignored) {}
                 try {
                     Map<String, Integer> my = PikApi.loadMyPollVotes(scope);
                     for (Map.Entry<String, Integer> e : my.entrySet()) {
@@ -785,12 +785,16 @@ public class MainActivity extends AppCompatActivity {
             String scope = scopeOf(p); if (scope.isEmpty()) continue;
             PikApi.ReactionInfo ri = reactionCache.get(scope);
             if (ri != null) { p.reactionCounts = ri.counts; p.myReaction = ri.mine; }
-            Map<Integer, Integer> c = pollCache.get(scope); if (c != null) p.pollCounts = c;
+            Map<String, Map<Integer, Integer>> allVotes = pollCache.get(scope);
+            if (allVotes != null) {
+                Map<Integer, Integer> c = allVotes.get(p.id);
+                if (c != null) p.pollCounts = c;
+            }
             Integer mv = myPollCache.get(scope + "__" + p.id);
             if (mv != null) p.myPollVote = mv;
         }
     }
-    
+
     private void reloadCurrentList() {
         if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
         else if ("recs".equals(currentSection)) { loadRecs(); loadStories(); }
@@ -889,10 +893,8 @@ public class MainActivity extends AppCompatActivity {
                 List<String> members = new ArrayList<>();
                 for (String s : u.split(",")) { String m = s.trim().toLowerCase().replaceFirst("^@", ""); if (!m.isEmpty()) members.add(m); }
                 if (members.isEmpty()) { runOnUiThread(() -> Toast.makeText(this, "Не распознал ни одного участника", Toast.LENGTH_SHORT).show()); return; }
-                String res = PikApi.createGroup(t, members);
-                org.json.JSONObject jo = new org.json.JSONObject(res);
-                if (jo.optBoolean("ok")) runOnUiThread(() -> { Toast.makeText(this, "Группа создана", Toast.LENGTH_SHORT).show(); loadChats(); });
-                else { final String err = jo.optString("error", "Ошибка"); runOnUiThread(() -> Toast.makeText(this, err, Toast.LENGTH_SHORT).show()); }
+                PikApi.createGroup(t, members);
+                runOnUiThread(() -> { Toast.makeText(this, "Группа создана", Toast.LENGTH_SHORT).show(); loadChats(); });
             } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
         }).setNegativeButton("Отмена", null).show();
     }
@@ -1187,11 +1189,14 @@ public class MainActivity extends AppCompatActivity {
             catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
     }
 
-        private void votePost(final PikApi.PostItem p, final int optIdx) {
+    private void votePost(final PikApi.PostItem p, final int optIdx) {
         final String scope = scopeOf(p); if (scope.isEmpty()) return;
-        io.submit(() -> { try { PikApi.votePoll(scope, p.id, optIdx); pollCache.remove(scope);
-            myPollCache.keySet().removeIf(k -> k.startsWith(scope + "__")); runOnUiThread(this::reloadCurrentList); }
-            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
+        io.submit(() -> { try {
+            PikApi.votePoll(scope, p.id, optIdx);
+            pollCache.remove(scope);
+            myPollCache.keySet().removeIf(k -> k.startsWith(scope + "__"));
+            runOnUiThread(this::reloadCurrentList);
+        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
     }
 
     private void showPostMenu(final PikApi.PostItem p) {
@@ -1257,7 +1262,6 @@ public class MainActivity extends AppCompatActivity {
             ImageView ivAvatar, ivMedia;
             TextView tvAuthor, tvTime, tvText, tvVid, tvPollQ, tvWait;
             Button btnVideo, btnVoice, btnAudio;
-            View pollBox;
         }
 
         @Override public View getView(int position, View convertView, ViewGroup parent) {
@@ -1347,13 +1351,12 @@ public class MainActivity extends AppCompatActivity {
                     else { playMedia(pid, ab64, nm); h.btnAudio.setText("■ " + nm); } });
             } else h.btnAudio.setVisibility(View.GONE);
 
-            // опрос
+            // опрос: удаляем старые кнопки и добавляем новые
+            int idxQ = h.card.indexOfChild(h.tvPollQ);
+            while (h.card.getChildCount() > idxQ + 1 && "poll".equals(h.card.getChildAt(idxQ + 1).getTag())) h.card.removeViewAt(idxQ + 1);
             boolean hasPoll = p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null && !p.pollOptions.isEmpty();
             if (hasPoll) {
                 h.tvPollQ.setVisibility(View.VISIBLE); h.tvPollQ.setText("📊 " + p.pollQuestion);
-                // варианты добавляются динамически: удаляем старые кнопки-опросы (после tvPollQ)
-                int idxQ = h.card.indexOfChild(h.tvPollQ);
-                while (h.card.getChildCount() > idxQ + 1 && h.card.getChildAt(idxQ + 1).getTag() instanceof Integer) h.card.removeViewAt(idxQ + 1);
                 for (int i = 0; i < p.pollOptions.size(); i++) {
                     final int idx = i; int cnt = 0;
                     if (p.pollCounts != null && p.pollCounts.containsKey(idx)) cnt = p.pollCounts.get(idx);
@@ -1361,16 +1364,12 @@ public class MainActivity extends AppCompatActivity {
                     boolean mineVote = p.myPollVote == idx;
                     ob.setText(p.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
                     ob.setTextSize(14); ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED); ob.setTextColor(WkTheme.text());
-                    ob.setTag(Integer.valueOf(idx)); ob.setOnClickListener(v -> votePost(p, idx));
+                    ob.setTag("poll"); ob.setOnClickListener(v -> votePost(p, idx));
                     h.card.addView(ob, idxQ + 1 + i);
                 }
-            } else {
-                h.tvPollQ.setVisibility(View.GONE);
-                int idxQ = h.card.indexOfChild(h.tvPollQ);
-                while (h.card.getChildCount() > idxQ + 1 && h.card.getChildAt(idxQ + 1).getTag() instanceof Integer) h.card.removeViewAt(idxQ + 1);
-            }
+            } else h.tvPollQ.setVisibility(View.GONE);
 
-            // картинки (первая — миниатюра; полные — по кэшу)
+            // картинки
             boolean hasImages = p.images != null && !p.images.isEmpty();
             if (hasImages) {
                 String tk = p.id + "_t"; String ref = (p.thumb != null && !p.thumb.isEmpty()) ? p.thumb : p.image;
