@@ -134,6 +134,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!PikApi.restoreSession(this)) {
+            startActivity(new Intent(this, LoginActivity.class));
+            finish();
+            return;
+        }
         WkTheme.init(this);
         getWindow().setStatusBarColor(WkTheme.accent());
         setContentView(R.layout.activity_main);
@@ -175,6 +180,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navAbout).setOnClickListener(v -> { drawer.closeDrawers(); showSection("about"); });
         findViewById(R.id.navSettings).setOnClickListener(v -> { drawer.closeDrawers(); showSettingsDialog(); });
         findViewById(R.id.navLogout).setOnClickListener(v -> {
+            PikApi.clearSession(this);
             getSharedPreferences("wk_auth", MODE_PRIVATE).edit().clear().apply();
             startActivity(new Intent(this, LoginActivity.class));
             finish();
@@ -223,6 +229,8 @@ public class MainActivity extends AppCompatActivity {
         lvDialogs.setOnItemClickListener((parent, view, position, id) -> {
             PikApi.ChatItem item = chats.get(position);
             WkNotifier.cancel(this, item.id);
+            unreadMap.put(item.id, false);
+            getSharedPreferences("wk_chatbase", MODE_PRIVATE).edit().putLong(item.id, item.updatedAt).apply();
             Intent i = new Intent(this, ChatActivity.class);
             i.putExtra("chatId", item.id);
             i.putExtra("chatTitle", item.title);
@@ -839,31 +847,23 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadChats() {
-    io.submit(() -> {
-        try {
-            List<PikApi.ChatItem> loaded = PikApi.loadChats();
-            android.content.SharedPreferences base = getSharedPreferences("wk_chatbase", MODE_PRIVATE);
-            for (PikApi.ChatItem c : loaded) {
-                boolean unread = false;
-                if (c.updatedAt > 0) {
-                    long baseline = base.getLong(c.id, 0);
-                    if (baseline == 0) {
-                        base.edit().putLong(c.id, c.updatedAt).apply();
-                    } else {
-                        // читаем реальную метку прочтения из чата
-                        long myRead = 0;
-                        try { myRead = PikApi.chatReadAt(c.id, PikApi.myUid); } catch (Exception ignored) {}
-                        long lastRead = Math.max(myRead, baseline);
+        io.submit(() -> {
+            try {
+                List<PikApi.ChatItem> loaded = PikApi.loadChats();
+                android.content.SharedPreferences base = getSharedPreferences("wk_chatbase", MODE_PRIVATE);
+                for (PikApi.ChatItem c : loaded) {
+                    boolean unread = false;
+                    if (c.updatedAt > 0) {
+                        long lastRead = Math.max(c.readAt, base.getLong(c.id, 0));
                         unread = c.updatedAt > lastRead + 3000;
                     }
+                    unreadMap.put(c.id, unread);
                 }
-                unreadMap.put(c.id, unread);
-            }
-            chats = loaded;
-            runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
-        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
-    });
-}
+                chats = loaded;
+                runOnUiThread(() -> lvDialogs.setAdapter(new DialogAdapter(chats)));
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        });
+    }
 
     private void loadWall() {
         io.submit(() -> { try { final List<PikApi.PostItem> posts = PikApi.loadMyWall(); enrichPosts(posts);
@@ -1304,7 +1304,6 @@ public class MainActivity extends AppCompatActivity {
             h.tvTime.setText(PikApi.formatStamp(p.createdAt));
             h.card.setOnLongClickListener(v -> { showPostMenu(p); return true; });
 
-            // аватар
             if (p.authorAvatar != null && !p.authorAvatar.isEmpty()) {
                 String key = "pa_" + (p.authorId != null ? p.authorId : p.channelId);
                 Bitmap b = ImageCache.get(key);
@@ -1314,7 +1313,6 @@ public class MainActivity extends AppCompatActivity {
                 h.ivAvatar.setVisibility(View.VISIBLE);
             } else h.ivAvatar.setVisibility(View.GONE);
 
-            // видео-превью
             boolean hasVideo = p.video != null && !p.video.isEmpty();
             if (hasVideo) {
                 Bitmap vt = null; String vk = p.id + "_v";
@@ -1338,7 +1336,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else { h.ivMedia.setVisibility(View.GONE); h.btnVideo.setVisibility(View.GONE); h.tvVid.setVisibility(View.GONE); }
 
-            // голос/аудио
             boolean hasVoice = p.voice != null && !p.voice.isEmpty();
             if (hasVoice) {
                 h.btnVoice.setVisibility(View.VISIBLE); h.btnVoice.setText(p.id.equals(playingId) ? "■" : "▶");
@@ -1358,7 +1355,6 @@ public class MainActivity extends AppCompatActivity {
                     else { playMedia(pid, ab64, nm); h.btnAudio.setText("■ " + nm); } });
             } else h.btnAudio.setVisibility(View.GONE);
 
-            // опрос: удаляем старые кнопки и добавляем новые
             int idxQ = h.card.indexOfChild(h.tvPollQ);
             while (h.card.getChildCount() > idxQ + 1 && "poll".equals(h.card.getChildAt(idxQ + 1).getTag())) h.card.removeViewAt(idxQ + 1);
             boolean hasPoll = p.pollQuestion != null && !p.pollQuestion.isEmpty() && p.pollOptions != null && !p.pollOptions.isEmpty();
@@ -1376,7 +1372,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else h.tvPollQ.setVisibility(View.GONE);
 
-            // картинки
             boolean hasImages = p.images != null && !p.images.isEmpty();
             if (hasImages) {
                 String tk = p.id + "_t"; String ref = (p.thumb != null && !p.thumb.isEmpty()) ? p.thumb : p.image;
@@ -1385,7 +1380,6 @@ public class MainActivity extends AppCompatActivity {
                 else { h.ivMedia.setVisibility(View.GONE); ImageCache.loadAsync(tk, ref, 360, () -> notifyDataSetChanged()); }
             } else if (!hasVideo) { h.ivMedia.setVisibility(View.GONE); }
 
-            // текст
             boolean hasText = p.text != null && !p.text.isEmpty();
             if (hasText) {
                 h.tvText.setVisibility(View.VISIBLE); h.tvText.setText(p.text);
@@ -1393,7 +1387,6 @@ public class MainActivity extends AppCompatActivity {
                 h.tvText.setLinkTextColor(WkTheme.link());
             } else h.tvText.setVisibility(View.GONE);
 
-            // реакции
             h.reactRow.removeAllViews();
             for (final String em : REACTIONS) {
                 int cnt = 0;
