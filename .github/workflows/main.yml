@@ -25,9 +25,7 @@ jobs:
           gradle-version: '7.5'
 
       - name: Build release
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleRelease
+        run: gradle assembleRelease
 
       - name: Find APK
         run: |
