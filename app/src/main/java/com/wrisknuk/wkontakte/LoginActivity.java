@@ -10,11 +10,15 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class LoginActivity extends AppCompatActivity {
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // тема должна знать своё состояние уже на экране входа — она показывается до MainActivity
         WkTheme.init(this);
         setContentView(R.layout.activity_login);
         applyTheme();
@@ -28,31 +32,30 @@ public class LoginActivity extends AppCompatActivity {
 
         SharedPreferences prefs = getSharedPreferences("wk_auth", MODE_PRIVATE);
         etUser.setText(prefs.getString("user", ""));
-        etPass.setText(prefs.getString("pass", ""));
 
         btnLogin.setOnClickListener(v -> {
             String u = etUser.getText().toString(), p = etPass.getText().toString();
             tvErr.setText("Выполняется вход...");
             btnLogin.setEnabled(false);
-            new Thread(() -> {
+            io.submit(() -> {
                 try {
-                    Log.d("WKO", "login: отправляю запрос");
                     PikApi.login(u, p);
-                    Log.d("WKO", "login: успех");
-                    prefs.edit().putString("user", u).putString("pass", p).apply();
+                    prefs.edit().putString("user", u).apply();
+                    if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
-                        startActivity(new Intent(LoginActivity.this, MainActivity.class));
+                        startActivity(new Intent(this, MainActivity.class));
                         finish();
                     });
                 } catch (Throwable t) {
                     Log.e("WKO", "login: ошибка", t);
+                    if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
                         String msg = t.getMessage() == null ? "без описания" : t.getMessage();
                         tvErr.setText("Ошибка: " + t.getClass().getSimpleName() + ": " + msg);
                         btnLogin.setEnabled(true);
                     });
                 }
-            }).start();
+            });
         });
 
         btnReg.setOnClickListener(v -> {
@@ -61,44 +64,42 @@ public class LoginActivity extends AppCompatActivity {
             String p = etPass.getText().toString();
             tvErr.setText("Создание аккаунта...");
             btnReg.setEnabled(false);
-            new Thread(() -> {
+            io.submit(() -> {
                 try {
-                    Log.d("WKO", "register: отправляю запрос");
                     PikApi.register(u, n, p);
-                    Log.d("WKO", "register: успех");
-                    prefs.edit().putString("user", u).putString("pass", p).apply();
+                    prefs.edit().putString("user", u).apply();
+                    if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
-                        startActivity(new Intent(LoginActivity.this, MainActivity.class));
+                        startActivity(new Intent(this, MainActivity.class));
                         finish();
                     });
                 } catch (Throwable t) {
                     Log.e("WKO", "register: ошибка", t);
+                    if (isFinishing() || isDestroyed()) return;
                     runOnUiThread(() -> {
                         String msg = t.getMessage() == null ? "без описания" : t.getMessage();
                         tvErr.setText("Ошибка: " + t.getClass().getSimpleName() + ": " + msg);
                         btnReg.setEnabled(true);
                     });
                 }
-            }).start();
+            });
         });
     }
 
-    // красим экран входа под тему: фон, поля, кнопки и строку ошибки
+    @Override
+    protected void onDestroy() { io.shutdownNow(); super.onDestroy(); }
+
     private void applyTheme() {
-        // если у корня разметки есть фон — перекроем цветом темы; id может отличаться, пробуем мягко
         View root = findViewById(android.R.id.content);
         root.setBackground(new android.graphics.drawable.ColorDrawable(WkTheme.bg()));
 
-        int[] accentBtns = {R.id.btnLogin, R.id.btnReg};
-        for (int id : accentBtns) {
+        for (int id : new int[]{R.id.btnLogin, R.id.btnReg}) {
             View v = findViewById(id);
             if (v == null) continue;
             v.setBackgroundColor(WkTheme.accent());
             if (v instanceof TextView) ((TextView) v).setTextColor(0xFFFFFFFF);
         }
-
-        int[] fields = {R.id.etUser, R.id.etName, R.id.etPass};
-        for (int id : fields) {
+        for (int id : new int[]{R.id.etUser, R.id.etName, R.id.etPass}) {
             View v = findViewById(id);
             if (v == null) continue;
             v.setBackgroundColor(WkTheme.hover());
@@ -107,7 +108,6 @@ public class LoginActivity extends AppCompatActivity {
                 ((TextView) v).setHintTextColor(WkTheme.muted());
             }
         }
-
         TextView err = findViewById(R.id.tvErr);
         if (err != null) err.setTextColor(0xFFE64646);
     }
