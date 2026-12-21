@@ -94,7 +94,7 @@ public class MainActivity extends AppCompatActivity {
     private final Map<String, Boolean> unreadMap = new HashMap<>();
     private final Map<String, PikApi.ReactionInfo> reactionCache = new HashMap<>();
     private final Map<String, Map<Integer, Integer>> pollCache = new HashMap<>();
-    private final Map<String, Map<String, Integer>> myPollCache = new HashMap<>();
+    private final Map<String, Integer> myPollCache = new HashMap<>();
 
     private final List<String> pendingImages = new ArrayList<>();
     private String pendingVoice = null;
@@ -764,7 +764,7 @@ public class MainActivity extends AppCompatActivity {
         return "";
     }
 
-    private void enrichPosts(List<PikApi.PostItem> posts) {
+       private void enrichPosts(List<PikApi.PostItem> posts) {
         Set<String> scopes = new HashSet<>();
         for (PikApi.PostItem p : posts) { String s = scopeOf(p); if (!s.isEmpty()) scopes.add(s); }
         for (String scope : scopes) {
@@ -773,7 +773,12 @@ public class MainActivity extends AppCompatActivity {
             }
             if (!pollCache.containsKey(scope)) {
                 try { pollCache.putAll(PikApi.loadAllPollVotes(scope)); } catch (Exception ignored) {}
-                try { myPollCache.putAll(PikApi.loadMyPollVotes(scope)); } catch (Exception ignored) {}
+                try {
+                    Map<String, Integer> my = PikApi.loadMyPollVotes(scope);
+                    for (Map.Entry<String, Integer> e : my.entrySet()) {
+                        myPollCache.put(scope + "__" + e.getKey(), e.getValue());
+                    }
+                } catch (Exception ignored) {}
             }
         }
         for (PikApi.PostItem p : posts) {
@@ -781,10 +786,11 @@ public class MainActivity extends AppCompatActivity {
             PikApi.ReactionInfo ri = reactionCache.get(scope);
             if (ri != null) { p.reactionCounts = ri.counts; p.myReaction = ri.mine; }
             Map<Integer, Integer> c = pollCache.get(scope); if (c != null) p.pollCounts = c;
-            Map<String, Integer> mv = myPollCache.get(scope); if (mv != null && mv.containsKey(p.id)) p.myPollVote = mv.get(p.id);
+            Integer mv = myPollCache.get(scope + "__" + p.id);
+            if (mv != null) p.myPollVote = mv;
         }
     }
-
+    
     private void reloadCurrentList() {
         if ("channels".equals(currentSection) && inChannelView) loadChannelPosts();
         else if ("recs".equals(currentSection)) { loadRecs(); loadStories(); }
@@ -1181,9 +1187,10 @@ public class MainActivity extends AppCompatActivity {
             catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
     }
 
-    private void votePost(final PikApi.PostItem p, final int optIdx) {
+        private void votePost(final PikApi.PostItem p, final int optIdx) {
         final String scope = scopeOf(p); if (scope.isEmpty()) return;
-        io.submit(() -> { try { PikApi.votePoll(scope, p.id, optIdx); pollCache.remove(scope); myPollCache.remove(scope); runOnUiThread(this::reloadCurrentList); }
+        io.submit(() -> { try { PikApi.votePoll(scope, p.id, optIdx); pollCache.remove(scope);
+            myPollCache.keySet().removeIf(k -> k.startsWith(scope + "__")); runOnUiThread(this::reloadCurrentList); }
             catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
     }
 
