@@ -83,7 +83,7 @@
         <Button android:id="@+id/navRecs" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Новости" android:textAllCaps="false" />
         <Button android:id="@+id/navChannels" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Каналы" android:textAllCaps="false" />
         <Button android:id="@+id/navAbout" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="О нас" android:textAllCaps="false" />
-        <Button android:id="@+id/navSettings" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="⚙ Настройки" android:textAllCaps="false" />
+        <Button android:id="@+id/navSettings" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Настройки" android:textAllCaps="false" />
         <Button android:id="@+id/navLogout" android:layout_width="match_parent" android:layout_height="46dp" android:gravity="start|center_vertical" android:paddingLeft="16dp" android:text="Выйти" android:textAllCaps="false" />
     </LinearLayout>
 </androidx.drawerlayout.widget.DrawerLayout>
