@@ -97,6 +97,7 @@ public class ChatActivity extends AppCompatActivity {
     private long lastUpdatedAt = 0;
     private boolean fullLoaded = false;
     private final Set<String> pendingStickerResolves = new HashSet<>();
+    private final Set<String> pollLoaded = new HashSet<>();
     private String otherUid = "";
     private long otherReadAt = 0, myMarkedReadAt = 0;
     private MediaRecorder recorder; private String voicePath; private boolean recording = false;
@@ -352,7 +353,6 @@ public class ChatActivity extends AppCompatActivity {
                 if (b != null) { iv.setImageBitmap(b); return iv; }
                 iv.setImageDrawable(null);
                 if (ref.startsWith("chunk:")) {
-                    ImageCache.loadAsync(key, null, 200, null); // placeholder
                     resolvePackChunk(key, ref, position);
                 } else if (!ref.startsWith("pk:")) {
                     ImageCache.loadAsync(key, ref, 200, () -> { if (position < packDisplay.size() && stickerAdapter != null) stickerAdapter.notifyDataSetChanged(); });
@@ -372,14 +372,135 @@ public class ChatActivity extends AppCompatActivity {
         });
     }
 
-    private void showPackMenu() { /* как в оригинале, с io.submit вместо new Thread */ }
-    private void togglePackPublic() { /* как в оригинале, io.submit */ }
-    private void showPublicMenu() { /* как в оригинале, io.submit */ }
-    private void installPublicCopy(final PikApi.StickerPackItem src) { /* как в оригинале, io.submit */ }
-    private void createPackDialog() { /* как в оригинале, io.submit */ }
-    private void confirmDeletePack() { /* как в оригинале, io.submit */ }
-    private void confirmRemoveSticker(final int position) { /* как в оригинале, io.submit */ }
-    private void sendSticker(String stickerRef) { /* как в оригинале */ }
+    private void showPackMenu() {
+        loadPacksIfNeeded();
+        List<String> items = new ArrayList<>();
+        final List<Integer> ownIdx = new ArrayList<>();
+        for (int i = 0; i < stickerPacks.size(); i++) {
+            PikApi.StickerPackItem p = stickerPacks.get(i);
+            String mark = (viewingPublicIdx < 0 && currentPackIdx == i) ? "▸ " : "  ";
+            items.add(mark + p.name + " (" + p.stickers.size() + ")" + (p.isPublic ? " 🌐" : ""));
+            ownIdx.add(i);
+        }
+        final int createAt = items.size(); items.add("＋ Создать новый пак");
+        final int deleteAt, toggleAt;
+        if (viewingPublicIdx < 0 && currentPackIdx >= 0) {
+            deleteAt = items.size(); items.add("🗑 Удалить выбранный пак");
+            PikApi.StickerPackItem cur = stickerPacks.get(currentPackIdx);
+            toggleAt = items.size(); items.add(cur.isPublic ? "🔒 Убрать из общих" : "🌐 Сделать пак общим");
+        } else { deleteAt = -1; toggleAt = -1; }
+        final int publicAt = items.size(); items.add("🌐 Смотреть общие паки");
+        new AlertDialog.Builder(this).setTitle("Паки стикеров").setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+            if (which == createAt) { createPackDialog(); return; }
+            if (which == deleteAt) { confirmDeletePack(); return; }
+            if (which == toggleAt) { togglePackPublic(); return; }
+            if (which == publicAt) { showPublicMenu(); return; }
+            if (which < ownIdx.size()) { currentPackIdx = ownIdx.get(which); viewingPublicIdx = -1; refreshPackUi(); }
+        }).show();
+    }
+
+    private void togglePackPublic() {
+        if (viewingPublicIdx >= 0 || currentPackIdx < 0) return;
+        final PikApi.StickerPackItem pack = stickerPacks.get(currentPackIdx);
+        io.submit(() -> { try {
+            PikApi.setStickerPackPublic(pack.id, !pack.isPublic);
+            stickerPacks = PikApi.loadStickerPacks();
+            currentPackIdx = Math.min(currentPackIdx, stickerPacks.size() - 1);
+            runOnUiThread(() -> { refreshPackUi();
+                Toast.makeText(this, pack.isPublic ? "Пак скрыт из общих" : "Пак теперь виден всем", Toast.LENGTH_SHORT).show(); });
+        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
+    }
+
+    private void showPublicMenu() {
+        Toast.makeText(this, "Загружаем общие паки…", Toast.LENGTH_SHORT).show();
+        io.submit(() -> {
+            List<PikApi.StickerPackItem> loaded;
+            try { loaded = PikApi.loadPublicStickerPacks(); }
+            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); return; }
+            publicPacks = loaded;
+            runOnUiThread(() -> {
+                List<String> items = new ArrayList<>();
+                final List<Integer> pubIdx = new ArrayList<>();
+                for (int i = 0; i < publicPacks.size(); i++) {
+                    PikApi.StickerPackItem p = publicPacks.get(i);
+                    if (p.ownerUid.equals(PikApi.myUid)) continue;
+                    items.add(p.name + " · от " + (p.ownerName.isEmpty() ? "?" : p.ownerName) + " (" + p.stickers.size() + ")");
+                    pubIdx.add(i);
+                }
+                if (items.isEmpty()) { Toast.makeText(this, "Общих паков пока нет", Toast.LENGTH_SHORT).show(); return; }
+                new AlertDialog.Builder(this).setTitle("Общие паки").setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+                    final PikApi.StickerPackItem p = publicPacks.get(pubIdx.get(which));
+                    new AlertDialog.Builder(this).setTitle(p.name)
+                            .setMessage("Автор: " + (p.ownerName.isEmpty() ? "?" : p.ownerName) + "\nСтикеров: " + p.stickers.size())
+                            .setPositiveButton("Посмотреть", (d2, w2) -> { viewingPublicIdx = pubIdx.get(which); refreshPackUi(); })
+                            .setNegativeButton("Установить копию", (d2, w2) -> installPublicCopy(p))
+                            .setNeutralButton("Отмена", null).show();
+                }).setNegativeButton("Закрыть", null).show();
+            });
+        });
+    }
+
+    private void installPublicCopy(final PikApi.StickerPackItem src) {
+        Toast.makeText(this, "Устанавливаем копию…", Toast.LENGTH_SHORT).show();
+        io.submit(() -> {
+            try {
+                String newName = src.name + " (копия)";
+                PikApi.installPublicPack(src, newName);
+                stickerPacks = PikApi.loadStickerPacks(); packsLoaded = true;
+                for (int i = 0; i < stickerPacks.size(); i++) if (stickerPacks.get(i).name.equals(newName)) { currentPackIdx = i; break; }
+                viewingPublicIdx = -1;
+                runOnUiThread(this::refreshPackUi);
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка установки: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        });
+    }
+
+    private void createPackDialog() {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 20, 40, 0);
+        final EditText et = new EditText(this); et.setHint("Название пака"); box.addView(et);
+        new AlertDialog.Builder(this).setTitle("Новый пак стикеров").setView(box).setPositiveButton("Создать", (d, w) -> {
+            String name = et.getText().toString().trim(); if (name.isEmpty()) { Toast.makeText(this, "Введите название", Toast.LENGTH_SHORT).show(); return; }
+            io.submit(() -> { try {
+                PikApi.createStickerPack(name);
+                stickerPacks = PikApi.loadStickerPacks(); packsLoaded = true;
+                for (int i = 0; i < stickerPacks.size(); i++) if (stickerPacks.get(i).name.equals(name)) { currentPackIdx = i; break; }
+                viewingPublicIdx = -1; runOnUiThread(this::refreshPackUi);
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
+        }).setNegativeButton("Отмена", null).show();
+    }
+
+    private void confirmDeletePack() {
+        if (viewingPublicIdx >= 0 || currentPackIdx < 0) return;
+        final PikApi.StickerPackItem pack = stickerPacks.get(currentPackIdx);
+        new AlertDialog.Builder(this).setTitle("Удалить пак?").setMessage("Пак «" + pack.name + "» и все его стикеры будут удалены.")
+                .setPositiveButton("Удалить", (d, w) -> io.submit(() -> { try {
+                    PikApi.deleteStickerPack(pack.id);
+                    stickerPacks = PikApi.loadStickerPacks();
+                    currentPackIdx = stickerPacks.isEmpty() ? -1 : Math.min(currentPackIdx, stickerPacks.size() - 1);
+                    runOnUiThread(this::refreshPackUi);
+                } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } }))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void confirmRemoveSticker(final int position) {
+        if (viewingPublicIdx >= 0 || currentPackIdx < 0) return;
+        final PikApi.StickerPackItem pack = stickerPacks.get(currentPackIdx);
+        new AlertDialog.Builder(this).setTitle("Удалить стикер?").setMessage("Стикер будет удалён из пака «" + pack.name + "».")
+                .setPositiveButton("Удалить", (d, w) -> io.submit(() -> { try {
+                    PikApi.removeStickerFromPack(pack.id, pack.name, position);
+                    stickerPacks = PikApi.loadStickerPacks();
+                    currentPackIdx = Math.min(currentPackIdx, stickerPacks.size() - 1);
+                    runOnUiThread(this::refreshPackUi);
+                } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } }))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void sendSticker(String stickerRef) {
+        if (stickerRef == null || stickerRef.isEmpty()) return;
+        llStickerPanel.setVisibility(View.GONE);
+        final String rid = pendingReplyId, rtx = pendingReplyText, rnm = pendingReplyName;
+        cancelBar();
+        sendOut("", null, null, null, null, null, null, rid, rtx, rnm, "", null, null, "", stickerRef);
+    }
 
     private void showAttachMenu() {
         new AlertDialog.Builder(this).setTitle("Прикрепить").setItems(new CharSequence[]{
@@ -708,13 +829,20 @@ public class ChatActivity extends AppCompatActivity {
     @Override protected void onPause() { stopPlayback(); stopRecording(false); super.onPause(); handler.removeCallbacks(poller); }
     @Override protected void onDestroy() { stopPlayback(); stopRecording(false); handler.removeCallbacks(poller); io.shutdownNow(); super.onDestroy(); }
 
-    private void fullReload() { fullLoaded = false; refreshMessages(); }
+    private void fullReload() { fullLoaded = false; postUpdate(); refreshMessages(); }
 
     private void fillPollDataIfNeeded(List<PikApi.MsgItem> list) {
         for (PikApi.MsgItem m : list) {
-            if (m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollCounts.isEmpty()) {
-                try { m.pollCounts = PikApi.loadPollCounts(chatId, m.id); m.myPollVote = PikApi.loadMyPollVote(chatId, m.id); } catch (Exception ignored) {}
-            }
+            if (m.pollQuestion == null || m.pollQuestion.isEmpty()) continue;
+            if (pollLoaded.contains(m.id)) continue;
+            pollLoaded.add(m.id);
+            io.submit(() -> {
+                try {
+                    m.pollCounts = PikApi.loadPollCounts(chatId, m.id);
+                    m.myPollVote = PikApi.loadMyPollVote(chatId, m.id);
+                    runOnUiThread(this::postUpdate);
+                } catch (Exception ignored) {}
+            });
         }
     }
 
@@ -794,7 +922,6 @@ public class ChatActivity extends AppCompatActivity {
                 else { long min = Long.MAX_VALUE; for (String uid : meta.members) { if (uid.equals(PikApi.myUid)) continue; long r = meta.readMap.getOrDefault(uid, 0L); if (r <= 0) { min = 0; break; } if (r < min) min = r; } or = min == Long.MAX_VALUE ? 0 : min; }
                 if (or != otherReadAt) { otherReadAt = or; runOnUiThread(this::postUpdate); }
                 if (up == lastUpdatedAt) return;
-                // удаления: только имена документов, один запрос без полей
                 Set<String> remote = new HashSet<>(PikApi.loadMessageIds(chatId));
                 boolean removed = false;
                 synchronized (messages) { Iterator<PikApi.MsgItem> it = messages.iterator(); while (it.hasNext()) if (!remote.contains(it.next().id)) { it.remove(); removed = true; } }
@@ -817,8 +944,13 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     private void voteFor(PikApi.MsgItem m, int optIdx) {
-        io.submit(() -> { try { PikApi.votePoll(chatId, m.id, optIdx); m.pollCounts = PikApi.loadPollCounts(chatId, m.id); m.myPollVote = PikApi.loadMyPollVote(chatId, m.id); postUpdate(); }
-            catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
+        io.submit(() -> { try {
+            PikApi.votePoll(chatId, m.id, optIdx);
+            pollLoaded.remove(m.id);
+            m.pollCounts = PikApi.loadPollCounts(chatId, m.id);
+            m.myPollVote = PikApi.loadMyPollVote(chatId, m.id);
+            postUpdate();
+        } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка голосования: " + e.getMessage(), Toast.LENGTH_SHORT).show()); } });
     }
 
     private void confirmDelete(PikApi.MsgItem m) {
@@ -934,7 +1066,7 @@ public class ChatActivity extends AppCompatActivity {
 
         private class VH {
             LinearLayout outer, row, bubble;
-            TextView tvSender, tvQuote, tvText, tvWait;
+            TextView tvSender, tvQuote, tvText, tvWait, tvPollQ;
             ImageView ivMedia, ivAvatar;
         }
 
@@ -946,20 +1078,18 @@ public class ChatActivity extends AppCompatActivity {
                 h.outer.setPadding(16, 4, 16, 4); h.outer.setBackgroundColor(0x00000000);
                 h.row = new LinearLayout(ChatActivity.this); h.row.setOrientation(LinearLayout.HORIZONTAL); h.row.setGravity(Gravity.TOP);
                 h.bubble = new LinearLayout(ChatActivity.this); h.bubble.setOrientation(LinearLayout.VERTICAL); h.bubble.setPadding(20, 12, 20, 12);
-                h.tvSender = new TextView(ChatActivity.this); h.tvSender.setTextSize(12);
-                h.bubble.addView(h.tvSender);
+                h.tvSender = new TextView(ChatActivity.this); h.tvSender.setTextSize(12); h.bubble.addView(h.tvSender);
                 h.tvQuote = new TextView(ChatActivity.this); h.tvQuote.setTextSize(12); h.tvQuote.setMaxLines(2); h.tvQuote.setPadding(10, 6, 10, 6);
                 h.tvQuote.setBackgroundColor(0x33D9E7F7); h.tvQuote.setVisibility(View.GONE); h.bubble.addView(h.tvQuote);
                 h.ivMedia = new ImageView(ChatActivity.this); h.ivMedia.setVisibility(View.GONE); h.bubble.addView(h.ivMedia);
                 h.tvWait = new TextView(ChatActivity.this); h.tvWait.setTextColor(0xFF888888); h.tvWait.setTextSize(13); h.tvWait.setVisibility(View.GONE); h.bubble.addView(h.tvWait);
+                h.tvPollQ = new TextView(ChatActivity.this); h.tvPollQ.setTextColor(WkTheme.text()); h.tvPollQ.setTextSize(15); h.tvPollQ.setVisibility(View.GONE); h.bubble.addView(h.tvPollQ);
                 h.tvText = new TextView(ChatActivity.this); h.tvText.setVisibility(View.GONE); h.bubble.addView(h.tvText);
                 h.ivAvatar = new ImageView(ChatActivity.this); h.ivAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 h.ivAvatar.setLayoutParams(new LinearLayout.LayoutParams(64, 64)); h.ivAvatar.setVisibility(View.GONE);
-                h.row.addView(h.ivAvatar);
-                h.row.addView(h.bubble);
+                h.row.addView(h.ivAvatar); h.row.addView(h.bubble);
                 h.outer.addView(h.row);
-                convertView = h.outer;
-                convertView.setTag(h);
+                convertView = h.outer; convertView.setTag(h);
             } else h = (VH) convertView.getTag();
 
             final PikApi.MsgItem m = getItem(position);
@@ -975,7 +1105,6 @@ public class ChatActivity extends AppCompatActivity {
                 h.tvQuote.setText("↩ " + nm + (m.replyToText == null ? "" : m.replyToText));
             } else h.tvQuote.setVisibility(View.GONE);
 
-            // медиа: только кэш или фоновая загрузка, никакого decode в UI-потоке
             String mediaKey = null, mediaB64 = null; int mediaSize = 0;
             if (m.sticker != null && !m.sticker.isEmpty()) { mediaKey = "st_" + m.id; mediaB64 = m.sticker; mediaSize = 200; }
             else if (m.circle != null && !m.circle.isEmpty()) { mediaKey = m.id + "_c"; mediaB64 = m.circleThumb != null && !m.circleThumb.isEmpty() ? m.circleThumb : (m.circle.startsWith("chunk:") ? null : m.circle); mediaSize = 360; }
@@ -995,6 +1124,32 @@ public class ChatActivity extends AppCompatActivity {
                 }
             } else { h.ivMedia.setVisibility(View.GONE); h.tvWait.setVisibility(View.GONE); }
 
+            // опрос
+            for (int i = h.bubble.getChildCount() - 1; i >= 0; i--) {
+                View ch = h.bubble.getChildAt(i);
+                if ("poll".equals(ch.getTag())) h.bubble.removeView(ch);
+            }
+            boolean hasPoll = m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollOptions != null && !m.pollOptions.isEmpty();
+            h.tvPollQ.setVisibility(hasPoll ? View.VISIBLE : View.GONE);
+            if (hasPoll) {
+                h.tvPollQ.setText("📊 " + m.pollQuestion);
+                int idxQ = h.bubble.indexOfChild(h.tvPollQ);
+                for (int i = 0; i < m.pollOptions.size(); i++) {
+                    final int idx = i;
+                    int cnt = 0;
+                    if (m.pollCounts != null && m.pollCounts.containsKey(idx)) cnt = m.pollCounts.get(idx);
+                    Button ob = new Button(ChatActivity.this);
+                    boolean mineVote = m.myPollVote == idx;
+                    ob.setText(m.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
+                    ob.setTextSize(14);
+                    ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED);
+                    ob.setTextColor(WkTheme.text());
+                    ob.setTag("poll");
+                    ob.setOnClickListener(v -> voteFor(m, idx));
+                    h.bubble.addView(ob, idxQ + 1 + i);
+                }
+            }
+
             boolean hasText = m.text != null && !m.text.isEmpty();
             if (hasText) { h.tvText.setVisibility(View.VISIBLE); h.tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
                 h.tvText.setTextColor(WkTheme.text()); h.tvText.setTextSize(WkTheme.msgFontSp());
@@ -1002,7 +1157,7 @@ public class ChatActivity extends AppCompatActivity {
             } else h.tvText.setVisibility(View.GONE);
 
             if (m.mine) { h.row.setGravity(Gravity.RIGHT); h.ivAvatar.setVisibility(View.GONE); }
-            else { h.row.setGravity(Gravity.LEFT); 
+            else { h.row.setGravity(Gravity.LEFT);
                 if (m.avatar != null && !m.avatar.isEmpty()) { h.ivAvatar.setVisibility(View.VISIBLE); Bitmap av = ImageCache.get(m.id + "_av"); if (av != null) h.ivAvatar.setImageBitmap(av); else { h.ivAvatar.setImageDrawable(null); ImageCache.loadAsync(m.id + "_av", m.avatar, 128, () -> notifyDataSetChanged()); } }
                 else h.ivAvatar.setVisibility(View.GONE);
             }
