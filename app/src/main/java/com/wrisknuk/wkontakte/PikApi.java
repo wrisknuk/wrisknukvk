@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.util.Base64;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,6 +31,7 @@ import okhttp3.Response;
 
 public class PikApi {
 
+    private static final String TAG = "WKO";
     private static final String FS = "https://firestore.googleapis.com/v1/projects/wkontakt-55a00/databases/(default)/documents";
     private static final String FIREBASE_API_KEY = "AIzaSyC5zl8Q_Io7n8ZS5naBEKV5gJWK2QJvtR0";
     private static final String EMAIL_DOMAIN = "@wkontakt.app";
@@ -218,6 +220,36 @@ public class PikApi {
     public static void logout() {
         idToken = refreshToken = myUid = myName = myUsername = myStatus = myAvatar = "";
         userNames.clear(); userAvatars.clear(); channelNames.clear(); channelAvatars.clear();
+    }
+
+    /** Обновление idToken по refreshToken. Вызывается автоматически при 401/403. */
+    public static synchronized boolean refreshIdToken() {
+        if (refreshToken == null || refreshToken.isEmpty()) return false;
+        try {
+            JSONObject body = new JSONObject()
+                    .put("grant_type", "refresh_token")
+                    .put("refresh_token", refreshToken);
+            Request r = new Request.Builder()
+                    .url("https://securetoken.googleapis.com/v1/token?key=" + FIREBASE_API_KEY)
+                    .post(RequestBody.create(JSON, body.toString()))
+                    .build();
+            Response resp = http.newCall(r).execute();
+            String s = resp.body() == null ? "" : resp.body().string();
+            if (!resp.isSuccessful()) {
+                Log.e(TAG, "refreshIdToken failed: " + s);
+                return false;
+            }
+            JSONObject j = new JSONObject(s);
+            String fresh = j.optString("id_token", "");
+            String freshRefresh = j.optString("refresh_token", "");
+            if (fresh.isEmpty()) return false;
+            idToken = fresh;
+            if (!freshRefresh.isEmpty()) refreshToken = freshRefresh;
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "refreshIdToken error", e);
+            return false;
+        }
     }
 
     // ===================== PROFILE =====================
@@ -550,7 +582,7 @@ public class PikApi {
         String url = FS + "/chats/" + chatId + ":runQuery";
         JSONObject body = new JSONObject().put("structuredQuery", q);
         Request r = req(url).post(RequestBody.create(JSON, body.toString())).build();
-        Response resp = http.newCall(r).execute();
+        Response resp = executeWithRetry(r);
         String s = resp.body() == null ? "" : resp.body().string();
         if (!resp.isSuccessful()) throw new ApiError(extractError(s));
         List<String> out = new ArrayList<>();
@@ -1489,11 +1521,30 @@ public class PikApi {
         return new Request.Builder().url(url).header("Authorization", "Bearer " + idToken);
     }
 
+    /** Выполняет запрос; при 401/403 обновляет токен и повторяет один раз. */
+    private static Response executeWithRetry(Request request) throws Exception {
+        Response resp = http.newCall(request).execute();
+        if (resp.code() == 401 || resp.code() == 403) {
+            Log.w(TAG, "HTTP " + resp.code() + " — пробуем обновить токен");
+            resp.close();
+            if (refreshIdToken()) {
+                Request retry = request.newBuilder()
+                        .header("Authorization", "Bearer " + idToken)
+                        .build();
+                resp = http.newCall(retry).execute();
+            }
+        }
+        return resp;
+    }
+
     private static JSONObject fsGet(String path) throws Exception {
-        Response resp = http.newCall(req(FS + "/" + path).get().build()).execute();
+        Response resp = executeWithRetry(req(FS + "/" + path).get().build());
         String s = resp.body() == null ? "" : resp.body().string();
         if (resp.code() == 404) return new JSONObject();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful()) {
+            Log.e(TAG, "fsGet " + path + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
         JSONObject fields = new JSONObject(s).optJSONObject("fields");
         return fields == null ? new JSONObject() : fieldsToPlain(fields);
     }
@@ -1506,32 +1557,44 @@ public class PikApi {
             if (mask.length() > 0) mask.append("&");
             mask.append("updateMask.fieldPaths=").append(java.net.URLEncoder.encode(it.next(), "UTF-8"));
         }
-        Response resp = http.newCall(req(FS + "/" + path + (mask.length() > 0 ? "?" + mask : ""))
-                .patch(RequestBody.create(JSON, body.toString())).build()).execute();
+        Response resp = executeWithRetry(req(FS + "/" + path + (mask.length() > 0 ? "?" + mask : ""))
+                .patch(RequestBody.create(JSON, body.toString())).build());
         String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful()) {
+            Log.e(TAG, "fsSet " + path + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
     }
 
     private static JSONObject fsPost(String collectionPath, JSONObject plain) throws Exception {
         JSONObject body = new JSONObject().put("fields", plainToFields(plain));
-        Response resp = http.newCall(req(FS + "/" + collectionPath).post(RequestBody.create(JSON, body.toString())).build()).execute();
+        Response resp = executeWithRetry(req(FS + "/" + collectionPath).post(RequestBody.create(JSON, body.toString())).build());
         String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful()) {
+            Log.e(TAG, "fsPost " + collectionPath + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
         String name = new JSONObject(s).optString("name", "");
         int i = name.lastIndexOf('/');
         return new JSONObject().put("id", i >= 0 ? name.substring(i + 1) : "");
     }
 
     private static void fsDelete(String path) throws Exception {
-        Response resp = http.newCall(req(FS + "/" + path).delete().build()).execute();
+        Response resp = executeWithRetry(req(FS + "/" + path).delete().build());
         String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful() && resp.code() != 404) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful() && resp.code() != 404) {
+            Log.e(TAG, "fsDelete " + path + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
     }
 
     private static List<Object[]> fsList(String collectionPath) throws Exception {
-        Response resp = http.newCall(req(FS + "/" + collectionPath + "?pageSize=200").get().build()).execute();
+        Response resp = executeWithRetry(req(FS + "/" + collectionPath + "?pageSize=200").get().build());
         String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful()) {
+            Log.e(TAG, "fsList " + collectionPath + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
         List<Object[]> out = new ArrayList<>();
         JSONArray arr = new JSONObject(s).optJSONArray("documents");
         if (arr != null) for (int i = 0; i < arr.length(); i++) {
@@ -1579,9 +1642,12 @@ public class PikApi {
         }
         String url = FS + (parentPath.isEmpty() ? "" : "/" + parentPath) + ":runQuery";
         JSONObject body = new JSONObject().put("structuredQuery", q);
-        Response resp = http.newCall(req(url).post(RequestBody.create(JSON, body.toString())).build()).execute();
+        Response resp = executeWithRetry(req(url).post(RequestBody.create(JSON, body.toString())).build());
         String s = resp.body() == null ? "" : resp.body().string();
-        if (!resp.isSuccessful()) throw new ApiError(extractError(s));
+        if (!resp.isSuccessful()) {
+            Log.e(TAG, "fsQuery " + collectionId + " -> " + s);
+            throw new ApiError(extractError(s));
+        }
         List<Object[]> out = new ArrayList<>();
         JSONArray arr = new JSONArray(s);
         for (int i = 0; i < arr.length(); i++) {
@@ -1610,6 +1676,7 @@ public class PikApi {
             if (m.contains("EMAIL_EXISTS")) return "Этот ник уже занят";
             if (m.contains("EMAIL_NOT_FOUND") || m.contains("INVALID_LOGIN_CREDENTIALS") || m.contains("INVALID_PASSWORD")) return "Неверный ник или пароль";
             if (m.contains("PERMISSION_DENIED") || m.contains("insufficient permissions") || m.contains("Missing or insufficient")) return "Доступ запрещён — правила Firestore";
+            if (m.contains("UNAUTHENTICATED") || m.contains("invalid authentication") || m.contains("Invalid ID token")) return "Сессия истекла — войдите заново";
             if (m.contains("index")) return "Нужен индекс: " + m;
             if (m.contains("WEAK_PASSWORD")) return "Пароль слишком короткий (минимум 6 символов)";
             if (m.isEmpty()) return "Ошибка сети";
