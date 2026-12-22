@@ -139,6 +139,13 @@ public class MainActivity extends AppCompatActivity {
             finish();
             return;
         }
+        // Проверяем/обновляем истёкший idToken по refreshToken
+        if (!PikApi.refreshIdToken() && (PikApi.idToken == null || PikApi.idToken.isEmpty())) {
+            PikApi.clearSession(this);
+            startActivity(new Intent(this, LoginActivity.class));
+            finish();
+            return;
+        }
         WkTheme.init(this);
         getWindow().setStatusBarColor(WkTheme.accent());
         setContentView(R.layout.activity_main);
@@ -274,6 +281,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Если токен успел истечь — обновляем перед загрузкой
+        if (!PikApi.idToken.isEmpty() && !PikApi.refreshIdToken()) {
+            // не блокируем UI, просто логируем
+        }
         if ("messages".equals(currentSection)) loadChats();
     }
 
