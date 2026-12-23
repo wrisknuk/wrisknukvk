@@ -31,18 +31,18 @@ public final class ImageCache {
 
     /** Декодирует base64 или chunk: в фоне, кладёт в кэш и вызывает onReady в главном потоке. */
     public static void loadAsync(String key, String b64, int maxDim, Runnable onReady) {
-        if (key == null || b64 == null || b64.isEmpty()) { if (onReady != null) onReady.run(); return; }
-        if (CACHE.get(key) != null) { if (onReady != null) onReady.run(); return; }
-        DECODER.submit(() -> {
-            String data = b64;
-            if (data.startsWith("chunk:")) {
-                try { data = PikApi.resolveMedia(data); } catch (Exception e) { data = null; }
-            }
-            Bitmap b = data == null ? null : decodeScaled(data, maxDim);
-            if (b != null) CACHE.put(key, b);
-            if (onReady != null) MAIN.post(onReady);
-        });
-    }
+    if (key == null || b64 == null || b64.isEmpty()) { if (onReady != null) onReady.run(); return; }
+    if (CACHE.get(key) != null) { if (onReady != null) onReady.run(); return; }
+    DECODER.submit(() -> {
+        String data = b64;
+        if (data.startsWith("chunk:")) {
+            try { data = PikApi.resolveMedia(data); } catch (Exception e) { data = null; }
+        }
+        Bitmap b = data == null ? null : decodeScaled(data, maxDim);
+        if (b != null) CACHE.put(key, b);
+        if (onReady != null) MAIN.post(onReady);
+    });
+}
 
     public static Bitmap decodeScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
