@@ -1107,9 +1107,9 @@ public class ChatActivity extends AppCompatActivity {
 
             String mediaKey = null, mediaB64 = null; int mediaSize = 0;
             if (m.sticker != null && !m.sticker.isEmpty()) { mediaKey = "st_" + m.id; mediaB64 = m.sticker; mediaSize = 200; }
-            else if (m.circle != null && !m.circle.isEmpty()) { mediaKey = m.id + "_c"; mediaB64 = m.circleThumb != null && !m.circleThumb.isEmpty() ? m.circleThumb : (m.circle.startsWith("chunk:") ? null : m.circle); mediaSize = 360; }
-            else if (m.video != null && !m.video.isEmpty()) { mediaKey = m.id + "_v"; mediaB64 = m.videoThumb; mediaSize = 360; }
-            else if (m.images != null && !m.images.isEmpty()) { mediaKey = m.id + "_0"; mediaB64 = m.thumb != null && !m.thumb.isEmpty() ? m.thumb : m.image; mediaSize = 720; }
+            else if (m.circle != null && !m.circle.isEmpty()) { mediaKey = m.id + "_c"; mediaB64 = m.circleThumb != null && !m.circleThumb.isEmpty() ? m.circleThumb : m.circle; mediaSize = 360; }
+            else if (m.video != null && !m.video.isEmpty()) { mediaKey = m.id + "_v"; mediaB64 = m.videoThumb != null && !m.videoThumb.isEmpty() ? m.videoThumb : m.video; mediaSize = 360; }
+            else if (m.images != null && !m.images.isEmpty()) { mediaKey = m.id + "_0"; mediaB64 = m.thumb != null && !m.thumb.isEmpty() ? m.thumb : m.images.get(0); mediaSize = 720; }
 
             if (mediaKey != null) {
                 Bitmap cached = ImageCache.get(mediaKey);
