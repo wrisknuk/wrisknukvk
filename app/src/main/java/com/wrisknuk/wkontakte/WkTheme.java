@@ -79,14 +79,18 @@ public class WkTheme {
         writeWall(ctx, chatWall);
     }
 
-    public static int bg()      { return dark ? 0xFF141414 : 0xFFEDEEF0; }
-    public static int card()    { return dark ? 0xFF1F1F21 : 0xFFFFFFFF; }
-    public static int cardAlt() { return dark ? 0xFF262628 : 0xFFF5F5F5; }
-    public static int text()    { return dark ? 0xFFE8E8E8 : 0xFF222222; }
-    public static int muted()   { return dark ? 0xFF9A9A9A : 0xFF777777; }
-    public static int link()    { return dark ? 0xFF71AAEB : 0xFF2A5885; }
-    public static int accent()  { return dark ? 0xFF4A76A8 : 0xFF5181B8; }
-    public static int divider() { return dark ? 0xFF333333 : 0xFFE7E8EC; }
-    public static int hover()   { return dark ? 0xFF2A2A2E : 0xFFEEF1F5; }
-    public static int bubbleMine() { return dark ? 0xFF324A63 : 0xFFD9E7F7; }
+    // ===== НОВОГОДНЯЯ ПАЛИТРА =====
+    // Светлая тема: снежно-белый фон, тёмно-зелёные/синие акценты, золото и красный.
+    // Тёмная тема: ночное небо, тёмно-зелёные карточки, золотистые ссылки.
+
+    public static int bg()      { return dark ? 0xFF0E1A2B : 0xFFF4F7FA; } // ночное небо / снег
+    public static int card()    { return dark ? 0xFF14263A : 0xFFFFFFFF; } // тёмно-синие карточки / белые
+    public static int cardAlt() { return dark ? 0xFF1B3147 : 0xFFEAF1F7; } // чуть светлее карточки
+    public static int text()    { return dark ? 0xFFEDEFF2 : 0xFF1B2A3A; } // светлый текст / тёмно-синий
+    public static int muted()   { return dark ? 0xFF9FB3C8 : 0xFF6B7C8F; } // приглушённый
+    public static int link()    { return dark ? 0xFFF2C94C : 0xFF1F6F43; } // золото / тёмно-зелёный
+    public static int accent()  { return dark ? 0xFF1F6F43 : 0xFF2E7D32; } // ёлочно-зелёный
+    public static int divider() { return dark ? 0xFF233A50 : 0xFFD7E3EE; } // линии
+    public static int hover()   { return dark ? 0xFF1E3349 : 0xFFE3EEF7; } // подсветка
+    public static int bubbleMine() { return dark ? 0xFF1E4A34 : 0xFFDDF2E3; } // мои сообщения — зелёные
 }
