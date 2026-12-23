@@ -29,12 +29,16 @@ public final class ImageCache {
     public static void put(String key, Bitmap b) { if (key != null && b != null) CACHE.put(key, b); }
     public static void evictAll() { CACHE.evictAll(); }
 
-    /** Декодирует base64 в фоне, кладёт в кэш и вызывает onReady в главном потоке. */
+    /** Декодирует base64 или chunk: в фоне, кладёт в кэш и вызывает onReady в главном потоке. */
     public static void loadAsync(String key, String b64, int maxDim, Runnable onReady) {
         if (key == null || b64 == null || b64.isEmpty()) { if (onReady != null) onReady.run(); return; }
         if (CACHE.get(key) != null) { if (onReady != null) onReady.run(); return; }
         DECODER.submit(() -> {
-            Bitmap b = decodeScaled(b64, maxDim);
+            String data = b64;
+            if (data.startsWith("chunk:")) {
+                try { data = PikApi.resolveMedia(data); } catch (Exception e) { data = null; }
+            }
+            Bitmap b = data == null ? null : decodeScaled(data, maxDim);
             if (b != null) CACHE.put(key, b);
             if (onReady != null) MAIN.post(onReady);
         });
