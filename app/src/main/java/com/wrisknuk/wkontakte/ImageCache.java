@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.util.Log;
 import android.util.LruCache;
 
 import java.util.concurrent.ExecutorService;
@@ -12,6 +13,7 @@ import java.util.concurrent.Executors;
 
 /** Единый кэш битмапов на приложение + фоновое декодирование. */
 public final class ImageCache {
+    private static final String TAG = "WKO";
     private static final LruCache<String, Bitmap> CACHE;
     private static final ExecutorService DECODER = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -31,18 +33,36 @@ public final class ImageCache {
 
     /** Декодирует base64 или chunk: в фоне, кладёт в кэш и вызывает onReady в главном потоке. */
     public static void loadAsync(String key, String b64, int maxDim, Runnable onReady) {
-    if (key == null || b64 == null || b64.isEmpty()) { if (onReady != null) onReady.run(); return; }
-    if (CACHE.get(key) != null) { if (onReady != null) onReady.run(); return; }
-    DECODER.submit(() -> {
-        String data = b64;
-        if (data.startsWith("chunk:")) {
-            try { data = PikApi.resolveMedia(data); } catch (Exception e) { data = null; }
+        if (key == null || b64 == null || b64.isEmpty()) {
+            Log.w(TAG, "loadAsync skip: key=" + key + " b64Empty=" + (b64 == null || b64.isEmpty()));
+            if (onReady != null) onReady.run();
+            return;
         }
-        Bitmap b = data == null ? null : decodeScaled(data, maxDim);
-        if (b != null) CACHE.put(key, b);
-        if (onReady != null) MAIN.post(onReady);
-    });
-}
+        if (CACHE.get(key) != null) {
+            if (onReady != null) onReady.run();
+            return;
+        }
+        DECODER.submit(() -> {
+            String data = b64;
+            if (data.startsWith("chunk:")) {
+                Log.d(TAG, "loadAsync chunk: key=" + key + " ref=" + data);
+                try {
+                    data = PikApi.resolveMedia(data);
+                    Log.d(TAG, "loadAsync resolved: key=" + key + " len=" + (data == null ? -1 : data.length()));
+                } catch (Exception e) {
+                    Log.e(TAG, "loadAsync resolveMedia failed: key=" + key, e);
+                    data = null;
+                }
+            }
+            Bitmap b = data == null ? null : decodeScaled(data, maxDim);
+            if (b == null) {
+                Log.e(TAG, "loadAsync decode failed: key=" + key + " dataLen=" + (data == null ? -1 : data.length()));
+            } else {
+                CACHE.put(key, b);
+            }
+            if (onReady != null) MAIN.post(onReady);
+        });
+    }
 
     public static Bitmap decodeScaled(String b64, int maxDim) {
         if (b64 == null || b64.isEmpty()) return null;
@@ -58,6 +78,9 @@ public final class ImageCache {
             BitmapFactory.Options o2 = new BitmapFactory.Options();
             o2.inSampleSize = sample;
             return BitmapFactory.decodeByteArray(d, 0, d.length, o2);
-        } catch (Exception e) { return null; }
+        } catch (Exception e) {
+            Log.e(TAG, "decodeScaled failed", e);
+            return null;
+        }
     }
 }
