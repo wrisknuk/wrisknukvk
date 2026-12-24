@@ -1362,20 +1362,17 @@ public class PikApi {
     int total = (int) meta.optLong("chunks", -1);
     Log.d(TAG, "loadFileData " + fileId + " chunks=" + total);
     if (total < 0) throw new ApiError("Файл не найден");
-    final String[] parts = new String[total];
-    final List<Exception> errs = Collections.synchronizedList(new ArrayList<>());
-    List<Future<?>> fs = new ArrayList<>();
+    StringBuilder sb = new StringBuilder();
     for (int i = 0; i < total; i++) {
-        final int idx = i;
-        fs.add(pool.submit(() -> {
-            try {
-                JSONObject c = fsGet("files/" + fileId + "/chunks/" + idx);
-                parts[idx] = c.optString("data", "");
-                Log.d(TAG, "chunk " + idx + " len=" + parts[idx].length());
-            } catch (Exception e) {
-                Log.e(TAG, "chunk " + idx + " failed", e);
-                errs.add(e);
-            }
+        JSONObject c = fsGet("files/" + fileId + "/chunks/" + i);
+        String part = c.optString("data", "");
+        if (part.isEmpty()) throw new ApiError("Часть файла " + i + " пустая");
+        sb.append(part);
+        Log.d(TAG, "chunk " + i + " len=" + part.length());
+    }
+    Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
+    return sb.toString();
+        }
         }));
     }
     for (Future<?> f : fs) { try { f.get(); } catch (Exception ignored) {} }
