@@ -44,12 +44,15 @@ public class PikApi {
     private static final String[] MSG_LIGHT_FIELDS = {
             "text", "senderId", "senderName", "senderAvatar", "createdAt", "edited",
             "replyToId", "replyToText", "replyToName", "thumb", "circleThumb", "sticker",
-            "pollQuestion", "pollOptions", "kind"
+            "pollQuestion", "pollOptions", "kind",
+            "images", "image", "video", "videoName", "videoThumb",
+            "audio", "audioName", "voice", "circle"
     };
     private static final String[] POST_LIGHT_FIELDS = {
             "text", "authorId", "authorName", "authorAvatar", "channelId", "channelName",
             "createdAt", "thumb", "audioName", "videoName", "videoThumb",
-            "pollQuestion", "pollOptions", "kind"
+            "pollQuestion", "pollOptions", "kind",
+            "images", "image", "video", "audio", "voice"
     };
     private static final String[] CHAT_ENTRY_FIELDS = {
             "otherUid", "otherName", "otherAvatar", "title", "isGroup", "lastText",
@@ -222,7 +225,6 @@ public class PikApi {
         userNames.clear(); userAvatars.clear(); channelNames.clear(); channelAvatars.clear();
     }
 
-    /** Обновление idToken по refreshToken. Вызывается автоматически при 401/403. */
     public static synchronized boolean refreshIdToken() {
         if (refreshToken == null || refreshToken.isEmpty()) return false;
         try {
@@ -1358,21 +1360,21 @@ public class PikApi {
     }
 
     public static String loadFileData(String fileId) throws Exception {
-    JSONObject meta = fsGet("files/" + fileId);
-    int total = (int) meta.optLong("chunks", -1);
-    Log.d(TAG, "loadFileData " + fileId + " chunks=" + total);
-    if (total < 0) throw new ApiError("Файл не найден");
-    StringBuilder sb = new StringBuilder();
-    for (int i = 0; i < total; i++) {
-        JSONObject c = fsGet("files/" + fileId + "/chunks/" + i);
-        String part = c.optString("data", "");
-        if (part.isEmpty()) throw new ApiError("Часть файла " + i + " пустая");
-        sb.append(part);
-        Log.d(TAG, "chunk " + i + " len=" + part.length());
+        JSONObject meta = fsGet("files/" + fileId);
+        int total = (int) meta.optLong("chunks", -1);
+        Log.d(TAG, "loadFileData " + fileId + " chunks=" + total);
+        if (total < 0) throw new ApiError("Файл не найден");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < total; i++) {
+            JSONObject c = fsGet("files/" + fileId + "/chunks/" + i);
+            String part = c.optString("data", "");
+            if (part.isEmpty()) throw new ApiError("Часть файла " + i + " пустая");
+            sb.append(part);
+            Log.d(TAG, "chunk " + i + " len=" + part.length());
+        }
+        Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
+        return sb.toString();
     }
-    Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
-    return sb.toString();
-}
 
     public static String resolveMedia(String s) throws Exception {
         if (s == null) return "";
@@ -1522,7 +1524,6 @@ public class PikApi {
         return new Request.Builder().url(url).header("Authorization", "Bearer " + idToken);
     }
 
-    /** Выполняет запрос; при 401/403 обновляет токен и повторяет один раз. */
     private static Response executeWithRetry(Request request) throws Exception {
         Response resp = http.newCall(request).execute();
         if (resp.code() == 401 || resp.code() == 403) {
