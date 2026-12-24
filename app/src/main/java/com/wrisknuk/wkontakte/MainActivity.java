@@ -1383,15 +1383,15 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else h.tvPollQ.setVisibility(View.GONE);
 
-            boolean hasImages = (p.images != null && !p.images.isEmpty()) || (p.image != null && !p.image.isEmpty());
+            boolean hasImages = p.images != null && !p.images.isEmpty();
 if (hasImages) {
-    String ref = (p.thumb != null && !p.thumb.isEmpty()) ? p.thumb
-            : (p.images != null && !p.images.isEmpty() ? p.images.get(0) : p.image);
+    String ref = (p.thumb != null && !p.thumb.isEmpty()) ? p.thumb : p.images.get(0);
     String tk = p.id + "_t";
     Bitmap t = ImageCache.get(tk);
     if (t != null) {
-        h.ivMedia.setVisibility(View.VISIBLE); h.ivMedia.setImageBitmap(t);
-        h.ivMedia.setOnClickListener(v -> showFullImage(ref));
+        h.ivMedia.setVisibility(View.VISIBLE);
+        h.ivMedia.setImageBitmap(t);
+        h.ivMedia.setOnClickListener(v -> showFullImage(p.images.get(0)));
     } else {
         h.ivMedia.setVisibility(View.GONE);
         ImageCache.loadAsync(tk, ref, 360, () -> notifyDataSetChanged());
