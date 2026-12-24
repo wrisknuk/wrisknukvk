@@ -1358,20 +1358,36 @@ public class PikApi {
     }
 
     public static String loadFileData(String fileId) throws Exception {
-        JSONObject meta = fsGet("files/" + fileId);
-        int total = (int) meta.optLong("chunks", -1);
-        if (total < 0) throw new ApiError("Файл не найден");
-        final String[] parts = new String[total];
-        List<Future<?>> fs = new ArrayList<>();
-        for (int i = 0; i < total; i++) {
-            final int idx = i;
-            fs.add(pool.submit(() -> { try { parts[idx] = fsGet("files/" + fileId + "/chunks/" + idx).optString("data", ""); } catch (Exception ignored) {} }));
-        }
-        for (Future<?> f : fs) { try { f.get(); } catch (Exception ignored) {} }
-        StringBuilder sb = new StringBuilder();
-        for (String p : parts) { if (p == null) throw new ApiError("Часть файла не загрузилась — попробуйте ещё раз"); sb.append(p); }
-        return sb.toString();
+    JSONObject meta = fsGet("files/" + fileId);
+    int total = (int) meta.optLong("chunks", -1);
+    Log.d(TAG, "loadFileData " + fileId + " chunks=" + total);
+    if (total < 0) throw new ApiError("Файл не найден");
+    final String[] parts = new String[total];
+    final List<Exception> errs = Collections.synchronizedList(new ArrayList<>());
+    List<Future<?>> fs = new ArrayList<>();
+    for (int i = 0; i < total; i++) {
+        final int idx = i;
+        fs.add(pool.submit(() -> {
+            try {
+                JSONObject c = fsGet("files/" + fileId + "/chunks/" + idx);
+                parts[idx] = c.optString("data", "");
+                Log.d(TAG, "chunk " + idx + " len=" + parts[idx].length());
+            } catch (Exception e) {
+                Log.e(TAG, "chunk " + idx + " failed", e);
+                errs.add(e);
+            }
+        }));
     }
+    for (Future<?> f : fs) { try { f.get(); } catch (Exception ignored) {} }
+    if (!errs.isEmpty()) throw errs.get(0);
+    StringBuilder sb = new StringBuilder();
+    for (String p : parts) {
+        if (p == null) throw new ApiError("Часть файла не загрузилась — попробуйте ещё раз");
+        sb.append(p);
+    }
+    Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
+    return sb.toString();
+}
 
     public static String resolveMedia(String s) throws Exception {
         if (s == null) return "";
