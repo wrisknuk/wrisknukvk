@@ -647,7 +647,7 @@ public class ChatActivity extends AppCompatActivity {
                 byte[] buf = new byte[(int) f.length()]; int read = in.read(buf); in.close(); f.delete();
                 if (read <= 0) return;
                 String b64 = Base64.encodeToString(buf, Base64.DEFAULT);
-                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm, "", null, null, "");
+                sendOut("", null, b64, null, null, null, null, rid, rtx, rnm, "", null, null, "", "");
             } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "Ошибка отправки: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
         });
     }
@@ -1031,4 +1031,168 @@ public class ChatActivity extends AppCompatActivity {
         String key = "full_" + b64.hashCode();
         Bitmap cached = ImageCache.get(key);
         if (cached != null) { showImageDialog(cached); return; }
-        int maxDim
+        int maxDim = Math.max(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
+        ImageCache.loadAsync(key, b64, maxDim, () -> { Bitmap b = ImageCache.get(key); if (b != null) showImageDialog(b); });
+    }
+
+    private void showImageDialog(Bitmap bmp) {
+        ImageView iv = new ImageView(this); iv.setImageBitmap(bmp); iv.setAdjustViewBounds(true);
+        new AlertDialog.Builder(this).setView(iv).setPositiveButton("Закрыть", null).show();
+    }
+
+    private void playVideoDialog(final PikApi.MsgItem m) {
+        if (m.video == null || m.video.isEmpty()) return;
+        Toast.makeText(this, "Готовим видео…", Toast.LENGTH_SHORT).show();
+        io.submit(() -> {
+            try {
+                String data = PikApi.resolveMedia(m.video); byte[] d = Base64.decode(data, Base64.DEFAULT);
+                final File f = new File(getCacheDir(), "vid_" + m.id + ".mp4");
+                FileOutputStream fo = new FileOutputStream(f); fo.write(d); fo.close();
+                runOnUiThread(() -> {
+                    VideoView vv = new VideoView(ChatActivity.this);
+                    vv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700));
+                    vv.setVideoPath(f.getAbsolutePath()); vv.setMediaController(new android.widget.MediaController(ChatActivity.this));
+                    new AlertDialog.Builder(ChatActivity.this).setTitle(m.videoName == null || m.videoName.isEmpty() ? "Видео" : m.videoName)
+                            .setView(vv).setPositiveButton("Закрыть", (d2, w2) -> { vv.stopPlayback(); f.delete(); }).show();
+                    vv.start();
+                });
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(ChatActivity.this, "Ошибка видео: " + e.getMessage(), Toast.LENGTH_SHORT).show()); }
+        });
+    }
+
+    // ===================== АДАПТЕР С VIEWHOLDER =====================
+    private class MsgAdapter extends ArrayAdapter<PikApi.MsgItem> {
+        MsgAdapter(List<PikApi.MsgItem> items) { super(ChatActivity.this, 0, items); }
+
+        private class VH {
+            LinearLayout outer, row, bubble;
+            TextView tvSender, tvQuote, tvText, tvWait, tvPollQ;
+            ImageView ivMedia, ivAvatar;
+            Button btnVoice, btnAudio;
+        }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            VH h;
+            if (convertView == null) {
+                h = new VH();
+                h.outer = new LinearLayout(ChatActivity.this); h.outer.setOrientation(LinearLayout.VERTICAL);
+                h.outer.setPadding(16, 4, 16, 4); h.outer.setBackgroundColor(0x00000000);
+                h.row = new LinearLayout(ChatActivity.this); h.row.setOrientation(LinearLayout.HORIZONTAL); h.row.setGravity(Gravity.TOP);
+                h.bubble = new LinearLayout(ChatActivity.this); h.bubble.setOrientation(LinearLayout.VERTICAL); h.bubble.setPadding(20, 12, 20, 12);
+                h.tvSender = new TextView(ChatActivity.this); h.tvSender.setTextSize(12); h.bubble.addView(h.tvSender);
+                h.tvQuote = new TextView(ChatActivity.this); h.tvQuote.setTextSize(12); h.tvQuote.setMaxLines(2); h.tvQuote.setPadding(10, 6, 10, 6);
+                h.tvQuote.setBackgroundColor(0x33D9E7F7); h.tvQuote.setVisibility(View.GONE); h.bubble.addView(h.tvQuote);
+                h.ivMedia = new ImageView(ChatActivity.this); h.ivMedia.setVisibility(View.GONE); h.bubble.addView(h.ivMedia);
+                h.tvWait = new TextView(ChatActivity.this); h.tvWait.setTextColor(0xFF888888); h.tvWait.setTextSize(13); h.tvWait.setVisibility(View.GONE); h.bubble.addView(h.tvWait);
+                h.btnVoice = new Button(ChatActivity.this); h.btnVoice.setTextSize(16); h.btnVoice.setVisibility(View.GONE); h.bubble.addView(h.btnVoice);
+                h.btnAudio = new Button(ChatActivity.this); h.btnAudio.setTextSize(14); h.btnAudio.setVisibility(View.GONE); h.bubble.addView(h.btnAudio);
+                h.tvPollQ = new TextView(ChatActivity.this); h.tvPollQ.setTextColor(WkTheme.text()); h.tvPollQ.setTextSize(15); h.tvPollQ.setVisibility(View.GONE); h.bubble.addView(h.tvPollQ);
+                h.tvText = new TextView(ChatActivity.this); h.tvText.setVisibility(View.GONE); h.bubble.addView(h.tvText);
+                h.ivAvatar = new ImageView(ChatActivity.this); h.ivAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                h.ivAvatar.setLayoutParams(new LinearLayout.LayoutParams(64, 64)); h.ivAvatar.setVisibility(View.GONE);
+                h.row.addView(h.ivAvatar); h.row.addView(h.bubble);
+                h.outer.addView(h.row);
+                convertView = h.outer; convertView.setTag(h);
+            } else h = (VH) convertView.getTag();
+
+            final PikApi.MsgItem m = getItem(position);
+            h.bubble.setBackgroundColor(m.mine ? (WkTheme.isDark() ? 0xFF3A506B : 0xFFD9E7F7) : WkTheme.card());
+            String who = m.mine ? "Вы" : (m.senderName == null || m.senderName.isEmpty() ? "Собеседник" : m.senderName);
+            String ticks = m.mine ? (m.createdAt <= otherReadAt + 3000 ? "  ✓✓" : "  ✓") : "";
+            h.tvSender.setText(who + "  ·  " + PikApi.formatStamp(m.createdAt) + ticks);
+            h.tvSender.setTextColor(WkTheme.link());
+
+            boolean hasQuote = m.replyToId != null && !m.replyToId.isEmpty();
+            if (hasQuote) { h.tvQuote.setVisibility(View.VISIBLE);
+                String nm = (m.replyToName == null || m.replyToName.isEmpty()) ? "" : m.replyToName + ": ";
+                h.tvQuote.setText("↩ " + nm + (m.replyToText == null ? "" : m.replyToText));
+            } else h.tvQuote.setVisibility(View.GONE);
+
+            String mediaKey = null, mediaB64 = null; int mediaSize = 0;
+            if (m.sticker != null && !m.sticker.isEmpty()) { mediaKey = "st_" + m.id; mediaB64 = m.sticker; mediaSize = 200; }
+            else if (m.circle != null && !m.circle.isEmpty()) { mediaKey = m.id + "_c"; mediaB64 = m.circleThumb != null && !m.circleThumb.isEmpty() ? m.circleThumb : m.circle; mediaSize = 360; }
+            else if (m.video != null && !m.video.isEmpty()) { mediaKey = m.id + "_v"; mediaB64 = m.videoThumb != null && !m.videoThumb.isEmpty() ? m.videoThumb : m.video; mediaSize = 360; }
+            else if (m.images != null && !m.images.isEmpty()) { mediaKey = m.id + "_0"; mediaB64 = m.thumb != null && !m.thumb.isEmpty() ? m.thumb : m.images.get(0); mediaSize = 720; }
+            else if (m.image != null && !m.image.isEmpty()) { mediaKey = m.id + "_0"; mediaB64 = m.thumb != null && !m.thumb.isEmpty() ? m.thumb : m.image; mediaSize = 720; }
+
+            if (mediaKey != null) {
+                Bitmap cached = ImageCache.get(mediaKey);
+                if (cached != null) { h.ivMedia.setVisibility(View.VISIBLE); h.ivMedia.setImageBitmap(cached); h.tvWait.setVisibility(View.GONE); }
+                else {
+                    h.ivMedia.setVisibility(View.GONE);
+                    if (mediaB64 != null && !mediaB64.isEmpty()) {
+                        h.tvWait.setVisibility(View.VISIBLE); h.tvWait.setText("Загрузка…");
+                        final String key = mediaKey; final int sz = mediaSize;
+                        ImageCache.loadAsync(key, mediaB64, sz, () -> notifyDataSetChanged());
+                    } else { h.tvWait.setVisibility(View.VISIBLE); h.tvWait.setText("Загрузка…"); }
+                }
+            } else { h.ivMedia.setVisibility(View.GONE); h.tvWait.setVisibility(View.GONE); }
+
+            boolean hasVoice = m.voice != null && !m.voice.isEmpty();
+            if (hasVoice) {
+                h.btnVoice.setVisibility(View.VISIBLE);
+                h.btnVoice.setText(m.id.equals(playingId) ? "■" : "▶");
+                h.btnVoice.setBackgroundColor(WkTheme.hover());
+                h.btnVoice.setTextColor(WkTheme.text());
+                final String pid = m.id, vb64 = m.voice;
+                h.btnVoice.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); notifyDataSetChanged(); }
+                    else { playMedia(pid, vb64, "voice.aac"); notifyDataSetChanged(); }
+                });
+            } else h.btnVoice.setVisibility(View.GONE);
+
+            boolean hasAudio = m.audio != null && !m.audio.isEmpty();
+            if (hasAudio) {
+                String label = (m.audioName == null || m.audioName.isEmpty()) ? "Аудио" : m.audioName;
+                h.btnAudio.setVisibility(View.VISIBLE);
+                h.btnAudio.setText((m.id.equals(playingId) ? "■ " : "▶ ") + label);
+                h.btnAudio.setBackgroundColor(WkTheme.hover());
+                h.btnAudio.setTextColor(WkTheme.text());
+                final String pid = m.id, ab64 = m.audio, nm = label;
+                h.btnAudio.setOnClickListener(v -> {
+                    if (pid.equals(playingId)) { stopPlayback(); notifyDataSetChanged(); }
+                    else { playMedia(pid, ab64, nm); notifyDataSetChanged(); }
+                });
+            } else h.btnAudio.setVisibility(View.GONE);
+
+            for (int i = h.bubble.getChildCount() - 1; i >= 0; i--) {
+                View ch = h.bubble.getChildAt(i);
+                if ("poll".equals(ch.getTag())) h.bubble.removeView(ch);
+            }
+            boolean hasPoll = m.pollQuestion != null && !m.pollQuestion.isEmpty() && m.pollOptions != null && !m.pollOptions.isEmpty();
+            h.tvPollQ.setVisibility(hasPoll ? View.VISIBLE : View.GONE);
+            if (hasPoll) {
+                h.tvPollQ.setText("📊 " + m.pollQuestion);
+                int idxQ = h.bubble.indexOfChild(h.tvPollQ);
+                for (int i = 0; i < m.pollOptions.size(); i++) {
+                    final int idx = i;
+                    int cnt = 0;
+                    if (m.pollCounts != null && m.pollCounts.containsKey(idx)) cnt = m.pollCounts.get(idx);
+                    Button ob = new Button(ChatActivity.this);
+                    boolean mineVote = m.myPollVote == idx;
+                    ob.setText(m.pollOptions.get(i) + " · " + cnt + (mineVote ? " ✓" : ""));
+                    ob.setTextSize(14);
+                    ob.setBackgroundColor(WkTheme.isDark() ? WkTheme.hover() : 0xFFEDEDED);
+                    ob.setTextColor(WkTheme.text());
+                    ob.setTag("poll");
+                    ob.setOnClickListener(v -> voteFor(m, idx));
+                    h.bubble.addView(ob, idxQ + 1 + i);
+                }
+            }
+
+            boolean hasText = m.text != null && !m.text.isEmpty();
+            if (hasText) { h.tvText.setVisibility(View.VISIBLE); h.tvText.setText(m.text + (m.edited ? "  (изменено)" : ""));
+                h.tvText.setTextColor(WkTheme.text()); h.tvText.setTextSize(WkTheme.msgFontSp());
+                Linkify.addLinks(h.tvText, Linkify.WEB_URLS); h.tvText.setMovementMethod(LinkMovementMethod.getInstance()); h.tvText.setLinkTextColor(WkTheme.link());
+            } else h.tvText.setVisibility(View.GONE);
+
+            if (m.mine) { h.row.setGravity(Gravity.RIGHT); h.ivAvatar.setVisibility(View.GONE); }
+            else { h.row.setGravity(Gravity.LEFT);
+                if (m.avatar != null && !m.avatar.isEmpty()) { h.ivAvatar.setVisibility(View.VISIBLE); Bitmap av = ImageCache.get(m.id + "_av"); if (av != null) h.ivAvatar.setImageBitmap(av); else { h.ivAvatar.setImageDrawable(null); ImageCache.loadAsync(m.id + "_av", m.avatar, 128, () -> notifyDataSetChanged()); } }
+                else h.ivAvatar.setVisibility(View.GONE);
+            }
+            h.bubble.setOnLongClickListener(v -> { showMsgMenu(m); return true; });
+            return convertView;
+        }
+    }
+}
