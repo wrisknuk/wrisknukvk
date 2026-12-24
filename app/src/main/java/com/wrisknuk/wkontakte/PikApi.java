@@ -1372,18 +1372,6 @@ public class PikApi {
     }
     Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
     return sb.toString();
-        }
-        }));
-    }
-    for (Future<?> f : fs) { try { f.get(); } catch (Exception ignored) {} }
-    if (!errs.isEmpty()) throw errs.get(0);
-    StringBuilder sb = new StringBuilder();
-    for (String p : parts) {
-        if (p == null) throw new ApiError("Часть файла не загрузилась — попробуйте ещё раз");
-        sb.append(p);
-    }
-    Log.d(TAG, "loadFileData " + fileId + " done len=" + sb.length());
-    return sb.toString();
 }
 
     public static String resolveMedia(String s) throws Exception {
